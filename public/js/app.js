@@ -1,9 +1,11 @@
+import { bindChartGestures } from "/js/chart-gestures.js";
 
 /* =====================================================================
-   TH TERMINAL — browser app
+   TA TERMINAL — browser app
    Two markets: stocks (/api/bootstrap) and crypto (/api/crypto/bootstrap); live updates over /ws.
    Indicator maths lives in /shared/indicators.js, the same file the server uses.
    ===================================================================== */
+import { mountToolkit } from "/js/toolkit.js";
 import { computeStock as engineStock, computeCore, toWeekly } from "/shared/indicators.js";
 
 const sessionResponse = await fetch("/api/auth/me");
@@ -22,7 +24,7 @@ const fmtUsd=v=>v==null||!isFinite(v)?"—":v>=1e9?`$${(v/1e9).toFixed(2)}B`:v>=
 const fmtFund=f=>f==null||!isFinite(f)?"—":`${f>=0?"+":""}${(f*100).toFixed(4)}%`;
 const ago=t=>{const s=Math.max(0,(Date.now()-t)/1000);return s<60?`${s|0}s ago`:s<3600?`${(s/60)|0}m ago`:`${(s/3600)|0}h ago`};
 const pc=v=>v>=0?"up":"dn";
-const HEX={bg:"#070708",card:"#101015",card2:"#15151c",card3:"#1b1b24",text:"#f5f3ec",muted:"#8b8b95",dim:"#5f5f68",gold:"#f5c542",gold2:"#c99f34",green:"#4bd07f",red:"#e5484d",orange:"#f08a3c",lime:"#a6cf57"};
+const HEX={bg:"#020910",card:"#061620",card2:"#0a202c",card3:"#10303e",text:"#f2f8fb",muted:"#a6bbc7",dim:"#67818f",accent:"#04e7d4",gold:"#f2c252",gold2:"#cda345",green:"#04d6b0",red:"#f24760",orange:"#e6a05b",lime:"#87d9aa"};
 function rgb(h){const n=parseInt(h.slice(1),16);return[n>>16&255,n>>8&255,n&255]}
 const rgba=(h,a)=>{const[r,g,b]=rgb(h);return`rgba(${r},${g},${b},${a})`};
 function mix(a,b,t){const A=rgb(a),B=rgb(b);return`rgb(${A.map((v,i)=>Math.round(v+(B[i]-v)*t)).join(",")})`}
@@ -76,7 +78,7 @@ async function loadBootstrap(){
     const done=a.loaded+b.loaded,all=a.total+b.total;$("bootBar").style.width=`${done/all*100}%`;$("bootMsg").textContent=`Loading price history · ${done} of ${all} stocks and coins`}catch{}},600);
   for(let attempt=0;;attempt++){
     try{const[st,cr]=await Promise.all([(SESSION.markets.includes("stocks")?getJSON("/api/bootstrap"):Promise.resolve(null)),(SESSION.markets.includes("crypto")?getJSON("/api/crypto/bootstrap").catch(e=>e.status===404?null:Promise.reject(e)):Promise.resolve(null))]);clearInterval(poll);return{st,cr}}
-    catch(e){$("bootMsg").textContent=`Can't reach the TH Terminal server (${e.message}). Retrying…`;await new Promise(res=>setTimeout(res,Math.min(10000,1500*(attempt+1))))}}
+    catch(e){$("bootMsg").textContent=`Can't reach the TA Terminal server (${e.message}). Retrying…`;await new Promise(res=>setTimeout(res,Math.min(10000,1500*(attempt+1))))}}
 }
 const BOOT=await loadBootstrap();
 if(BOOT.st&&!BOOT.st.stocks.length)BOOT.st=null;if(BOOT.cr&&!BOOT.cr.coins.length)BOOT.cr=null;
@@ -100,16 +102,17 @@ function renderMacroFeed(){if(macroMarket===MK)return;macroMarket=MK;
 
 function setMarket(mk){MK=mk;S.mk=mk;const m=MARKETS[mk];ASSETS=m.items;BY=m.by;SECTORS=m.sectors;THEMES=m.themes;STATUS=m.status;renderMacroFeed()}
 setMarket(MARKETS[store.get("market","stocks")]?store.get("market","stocks"):Object.keys(MARKETS)[0]);
+const toolkit=mountToolkit({root:$("v-toolkit"),getAssets:()=>ASSETS,getMarket:()=>MK,store,onChart:tk=>openChart(tk)});
 const recomputeAll=()=>Object.values(MARKETS).forEach(m=>m.items.forEach(calc));
 
 /* ---------- signals, presets, alerts ---------- */
 const SIGS=[
-  {id:"os",l:()=>`HCI too low ≤ ${fmtH(CFG.lo)}`,c:"var(--green)",t:s=>s.h<=CFG.lo},
-  {id:"ob",l:()=>`HCI too high ≥ ${fmtH(CFG.hi)}`,c:"var(--red)",t:s=>s.h>=CFG.hi},
+  {id:"os",l:()=>`Price Meter too low ≤ ${fmtH(CFG.lo)}`,c:"var(--green)",t:s=>s.h<=CFG.lo},
+  {id:"ob",l:()=>`Price Meter too high ≥ ${fmtH(CFG.hi)}`,c:"var(--red)",t:s=>s.h>=CFG.hi},
   {id:"bz",l:()=>"Buyer zone",c:"var(--green)",t:s=>s.zone.status==="buyer"},
   {id:"sz",l:()=>"Seller zone",c:"var(--red)",t:s=>s.zone.status==="seller"},
-  {id:"bd",l:()=>"Bullish divergence",c:"var(--green)",t:s=>s.div?.type==="bull"},
-  {id:"brd",l:()=>"Bearish divergence",c:"var(--red)",t:s=>s.div?.type==="bear"},
+  {id:"bd",l:()=>"Bullish Momentum Signal",c:"var(--green)",t:s=>s.div?.type==="bull"},
+  {id:"brd",l:()=>"Bearish Momentum Signal",c:"var(--red)",t:s=>s.div?.type==="bear"},
   {id:"gz",l:()=>"Golden zone",c:"var(--gold)",t:s=>s.golden.inZone},
   {id:"cb",l:()=>"Bull confluence ≥ 3",c:"var(--green)",t:s=>s.setup.bull>=3},
   {id:"cs",l:()=>"Bear confluence ≥ 3",c:"var(--red)",t:s=>s.setup.bear>=3},
@@ -125,16 +128,16 @@ const sigsFor=()=>SIGS.filter(x=>!x.mk||x.mk===MK);
 const SIG=Object.fromEntries(SIGS.map(x=>[x.id,x]));
 const PRESETS=[
   {l:"Bounce setups",sig:["os","bz"]},{l:"Exhaustion",sig:["ob","sz"]},{l:"Golden dips",sig:["gz"],hmax:0},
-  {l:"Bullish divergences",sig:["bd"]},{l:"High confluence (bull)",sig:["cb"]},{l:"High confluence (bear)",sig:["cs"]},
+  {l:"Bullish Momentum Signals",sig:["bd"]},{l:"High confluence (bull)",sig:["cb"]},{l:"High confluence (bear)",sig:["cs"]},
   {mk:"crypto",l:"Squeeze watch",sig:["fn"],hmax:0},{mk:"crypto",l:"Overheated longs",sig:["fh"],hmin:1},{mk:"crypto",l:"OI building",sig:["oiu"]},{mk:"crypto",l:"Whale activity",sig:["wh"]},
 ];
 const AT={
-  hciBelow:{l:v=>`HCI at or below ${fmtH(+v)}`,v:-3,t:(s,v)=>s.h<=v},
-  hciAbove:{l:v=>`HCI at or above ${fmtH(+v)}`,v:3,t:(s,v)=>s.h>=v},
+  hciBelow:{l:v=>`Price Meter at or below ${fmtH(+v)}`,v:-3,t:(s,v)=>s.h<=v},
+  hciAbove:{l:v=>`Price Meter at or above ${fmtH(+v)}`,v:3,t:(s,v)=>s.h>=v},
   buyerZone:{l:()=>"Enters a buyer zone",t:s=>s.zone.status==="buyer"},
   sellerZone:{l:()=>"Enters a seller zone",t:s=>s.zone.status==="seller"},
-  bullDiv:{l:()=>"Bullish divergence prints",t:s=>s.div?.type==="bull"},
-  bearDiv:{l:()=>"Bearish divergence prints",t:s=>s.div?.type==="bear"},
+  bullDiv:{l:()=>"Bullish Momentum Signal prints",t:s=>s.div?.type==="bull"},
+  bearDiv:{l:()=>"Bearish Momentum Signal prints",t:s=>s.div?.type==="bear"},
   golden:{l:()=>"Trades into the golden zone",t:s=>s.golden.inZone},
   setupBull:{l:v=>`Bull confluence reaches ${v}/5`,v:3,t:(s,v)=>s.setup.bull>=v},
   setupBear:{l:v=>`Bear confluence reaches ${v}/5`,v:3,t:(s,v)=>s.setup.bear>=v},
@@ -172,7 +175,8 @@ const ICONS={
   whales:'<path d="M2 13c3-4 7-6 12-6 3 0 6 2 8 4-2 2-5 4-8 4-2 0-3-1-4-2"/><path d="M2 13c2 2 3 4 3 7"/><circle cx="17" cy="10" r=".9"/>',
   defi:'<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/>',
 };
-const VIEWS=[["overview","Overview"],["map","Heat Map"],["screener","Screener"],["chart","Chart"],["deriv","Derivatives","crypto"],["whales","Whales","crypto"],["defi","DeFi & DEX","crypto"],["watch","Watchlists"],["alerts","Alerts"]];
+ICONS.toolkit='<path d="M4 5h16v14H4zM8 15V9m4 6V7m4 8v-4"/>';
+const VIEWS=[["overview","Overview"],["map","Heat Map"],["screener","Screener"],["chart","Chart"],["toolkit","TA Toolkit"],["deriv","Derivatives","crypto"],["whales","Whales","crypto"],["defi","DeFi & DEX","crypto"],["watch","Watchlists"],["alerts","Alerts"]];
 if(SESSION.role==="superadmin")VIEWS.push(["admin-users","Users"],["admin-api","API settings"]);
 const viewHistory=[];
 const viewsFor=()=>VIEWS.filter(v=>!v[2]||v[2]===MK);
@@ -186,13 +190,13 @@ function go(v,record=true){if(!viewsFor().some(x=>x[0]===v))v="overview";if(reco
   for(const[id]of VIEWS){$("v-"+id).hidden=id!==v;$("nav-"+id)?.setAttribute("aria-current",id===v?"page":"false")}
   try{history.replaceState(null,"","#"+v)}catch{}
   $("content").scrollTop=0;hideTip();enter(v)}
-function enter(v){({overview:renderOverview,map:renderMap,screener:enterScreener,chart:enterChart,deriv:renderDeriv,whales:renderWhales,defi:renderDefi,watch:enterWatch,alerts:enterAlerts,"admin-users":renderAdmin,"admin-api":renderAdmin})[v]()}
+function enter(v){({overview:renderOverview,map:renderMap,screener:enterScreener,chart:enterChart,toolkit:()=>toolkit.render(),deriv:renderDeriv,whales:renderWhales,defi:renderDefi,watch:enterWatch,alerts:enterAlerts,"admin-users":renderAdmin,"admin-api":renderAdmin})[v]()}
 function refresh(){if(!$("landing").hidden){renderLanding();return}
-  ({overview:renderOverview,map:renderMap,screener:renderRows,chart:refreshChart,deriv:renderDeriv,whales:renderWhales,defi:renderDefi,watch:renderWatchBody,alerts:renderAlertLists,"admin-users":()=>{},"admin-api":()=>{}})[S.view]();
+  ({overview:renderOverview,map:renderMap,screener:renderRows,chart:refreshChart,toolkit:()=>toolkit.refresh(),deriv:renderDeriv,whales:renderWhales,defi:renderDefi,watch:renderWatchBody,alerts:renderAlertLists,"admin-users":()=>{},"admin-api":()=>{}})[S.view]();
   if(S.drawer)renderDrawer();if(!$("cmpModal").hidden)drawCompare();renderTape();renderBadges()}
 
 /* ---------- ticker tape & top bar ---------- */
-function renderTape(){const items=ASSETS.slice().sort((a,b)=>b.capNow-a.capNow).map(s=>`<button data-act="drawer" data-tk="${s.tk}"><b>${s.tk}</b><span>${fmtP(s.price)}</span><span class="${pc(s.chg)}">${fmtPct(s.chg)}</span><span style="color:${hciHue(s.h)}">HCI ${fmtH(s.h)}</span></button>`).join("");
+function renderTape(){const items=ASSETS.slice().sort((a,b)=>b.capNow-a.capNow).map(s=>`<button data-act="drawer" data-tk="${s.tk}"><b>${s.tk}</b><span>${fmtP(s.price)}</span><span class="${pc(s.chg)}">${fmtPct(s.chg)}</span><span style="color:${hciHue(s.h)}">Price Meter ${fmtH(s.h)}</span></button>`).join("");
   $("tape").innerHTML=items+items}
 function renderBadges(){const n=S.unread;$("bellN").hidden=!n;$("bellN").textContent=n>99?"99+":n;
   const f=S.alerts.filter(a=>a.fired&&!a.seen).length;$("navAl").hidden=!f;$("navAl").textContent=f}
@@ -214,7 +218,7 @@ function renderDataQuality(){
   const closed=MK==="stocks"&&STATUS.session!=="open";
   let state=closed?"Session closed · last regular close":age>120000?(lastTrade?"Quotes delayed/stale · last trade "+ago(lastTrade):"Awaiting timestamped market quotes"):"Market quotes updating · last trade "+ago(lastTrade);
   if(STATUS.quoteError)state="Quote provider unavailable";
-  $("dataQuality").innerHTML=`<span class="${(!closed&&age>120000)||STATUS.quoteError?"dn":"mut"}">${state}${stale?` · ${stale} cached histories`:""}${unavailable?` · ${unavailable} instruments unavailable`:""}</span><span class="mut" title="The original TH Toolkit formulas have not been provided or validated.">TH indicators: prototype formulas</span>`;
+  $("dataQuality").innerHTML=`<span class="${(!closed&&age>120000)||STATUS.quoteError?"dn":"mut"}">${state}${stale?` · ${stale} cached histories`:""}${unavailable?` · ${unavailable} instruments unavailable`:""}</span><span class="mut" title="The original TA Toolkit formulas have not been provided or validated.">TA indicators: prototype formulas</span>`;
 }
 let sourceExpanded=false;
 function renderSource(){const m=MARKETS[MK],st=STATUS,p=st.provider||{},c=CONN.state,admin=SESSION.role==="superadmin";renderDataQuality();
@@ -232,21 +236,21 @@ function renderSource(){const m=MARKETS[MK],st=STATUS,p=st.provider||{},c=CONN.s
 /* ---------- overview ---------- */
 function renderOverview(){const M=MARKETS[MK];
   $("ovCrypto").hidden=MK!=="crypto";if(MK==="crypto")renderCryptoOverview();
-  $("ovKick").textContent=`TH Terminal · ${M.label} overview`;$("ovSecT").textContent=`${M.groupWord} conviction`;$("ovMovT").textContent=MK==="crypto"?"Top movers today (UTC)":"Top movers today";
+  $("ovKick").textContent=`TA Terminal · ${M.label} overview`;$("ovSecT").textContent=`${M.groupWord} conviction`;$("ovMovT").textContent=MK==="crypto"?"Top movers today (UTC)":"Top movers today";
   const avg=ASSETS.reduce((a,s)=>a+s.h,0)/ASSETS.length,hr=new Date().getHours();
   const lean=avg>=1.5?"leaning <em>too high</em>":avg<=-1.5?"leaning <em>too low</em>":avg>0.5?"tilting <em>high</em>":avg<-0.5?"tilting <em>low</em>":"sitting <em>neutral</em>";
   $("ovTitle").innerHTML=`${MK==="crypto"?"Crypto is":"The market is"} ${lean}`;
   $("ovSub").textContent=`${hr<12?"Good morning":hr<18?"Good afternoon":"Good evening"}. ${ASSETS.length} ${M.noun} read by the toolkit · data from ${esc(STATUS.provider?.label||"server")} · ${new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}`;
   // gauge
   const cx=150,cy=150,r=118,ang=h=>Math.PI*(1-(h+5)/10),pt=(h,rr)=>[cx+rr*Math.cos(ang(h)),cy-rr*Math.sin(ang(h))];
-  const[nx,ny]=pt(avg,r-26);const ticks=[-5,-3,0,3,5].map(t=>{const[x1,y1]=pt(t,r+12),[x2,y2]=pt(t,r+20);const[lx,ly]=pt(t,r+34);return`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${HEX.dim}" stroke-width="1.5"/><text x="${lx}" y="${ly+4}" text-anchor="middle" font-family="IBM Plex Mono" font-size="11" fill="${HEX.muted}">${t>0?"+":""}${t}</text>`}).join("");
-  $("ovGauge").innerHTML=`<svg viewBox="-20 -20 340 205" role="img" aria-label="Average HCI ${fmtH(avg)}"><defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="${HEX.green}"/><stop offset=".28" stop-color="${HEX.lime}"/><stop offset=".5" stop-color="${HEX.gold}"/><stop offset=".72" stop-color="${HEX.orange}"/><stop offset="1" stop-color="${HEX.red}"/></linearGradient>
+  const[nx,ny]=pt(avg,r-26);const ticks=[-5,-3,0,3,5].map(t=>{const[x1,y1]=pt(t,r+12),[x2,y2]=pt(t,r+20);const[lx,ly]=pt(t,r+34);return`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${HEX.dim}" stroke-width="1.5"/><text x="${lx}" y="${ly+4}" text-anchor="middle" font-family="ui-monospace" font-size="11" fill="${HEX.muted}">${t>0?"+":""}${t}</text>`}).join("");
+  $("ovGauge").innerHTML=`<svg viewBox="-20 -20 340 205" role="img" aria-label="Average Price Meter ${fmtH(avg)}"><defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="${HEX.green}"/><stop offset=".28" stop-color="${HEX.lime}"/><stop offset=".5" stop-color="${HEX.gold}"/><stop offset=".72" stop-color="${HEX.orange}"/><stop offset="1" stop-color="${HEX.red}"/></linearGradient>
     <filter id="gl"><feGaussianBlur stdDeviation="6"/></filter></defs>
     <path d="M${cx-r} ${cy} A${r} ${r} 0 0 1 ${cx+r} ${cy}" fill="none" stroke="url(#gg)" stroke-width="18" stroke-linecap="round" opacity=".25" filter="url(#gl)"/>
     <path d="M${cx-r} ${cy} A${r} ${r} 0 0 1 ${cx+r} ${cy}" fill="none" stroke="url(#gg)" stroke-width="14" stroke-linecap="round"/>${ticks}
     <line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="${HEX.text}" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="9" fill="${HEX.bg}" stroke="${HEX.text}" stroke-width="3"/>
-    <text x="${cx}" y="${cy-38}" text-anchor="middle" font-family="Anton" font-size="44" fill="${hciHue(avg)}">${fmtH(avg)}</text>
-    <text x="26" y="180" font-family="IBM Plex Mono" font-size="10" letter-spacing="1.5" fill="${HEX.green}">TOO LOW</text><text x="274" y="180" text-anchor="end" font-family="IBM Plex Mono" font-size="10" letter-spacing="1.5" fill="${HEX.red}">TOO HIGH</text></svg>
+    <text x="${cx}" y="${cy-38}" text-anchor="middle" font-family="Inter" font-weight="800" font-size="44" fill="${hciHue(avg)}">${fmtH(avg)}</text>
+    <text x="26" y="180" font-family="ui-monospace" font-size="10" letter-spacing="1.5" fill="${HEX.green}">TOO LOW</text><text x="274" y="180" text-anchor="end" font-family="ui-monospace" font-size="10" letter-spacing="1.5" fill="${HEX.red}">TOO HIGH</text></svg>
     <div class="state" style="color:${hciHue(avg)}">${hciWord(avg)}</div>`;
   // breadth
   const adv=ASSETS.filter(s=>s.chg>0).length,dec=ASSETS.length-adv,a50=ASSETS.filter(s=>s.above50).length,bz=ASSETS.filter(SIG.bz.t).length,sz=ASSETS.filter(SIG.sz.t).length,lo=ASSETS.filter(s=>s.h<0).length,N=ASSETS.length;
@@ -255,7 +259,7 @@ function renderOverview(){const M=MARKETS[MK];
     <div><div class="lab"><span>Advancers <b class="up">${adv}</b></span><span>Decliners <b class="dn">${dec}</b></span></div>${split(adv,dec,HEX.green,HEX.red)}</div>
     <div><div class="lab"><span>Above 50-day avg</span><b>${Math.round(a50/N*100)}%</b></div>${split(a50,N-a50,HEX.gold,HEX.card3)}</div>
     <div><div class="lab"><span>In buyer zones <b class="up">${bz}</b></span><span>In seller zones <b class="dn">${sz}</b></span></div>${split(bz,sz,HEX.green,HEX.red)}</div>
-    <div><div class="lab"><span>HCI below zero <b class="up">${lo}</b></span><span>Above zero <b class="dn">${N-lo}</b></span></div>${split(lo,N-lo,HEX.green,HEX.red)}</div>`;
+    <div><div class="lab"><span>Price Meter below zero <b class="up">${lo}</b></span><span>Above zero <b class="dn">${N-lo}</b></span></div>${split(lo,N-lo,HEX.green,HEX.red)}</div>`;
   // tiles
   $("ovTiles").innerHTML=["os","ob","bz","sz","bd","gz"].map(id=>{const x=SIG[id],m=ASSETS.filter(x.t).sort((a,b)=>b.capNow-a.capNow);
     return`<button class="tile2" style="--c:${x.c}" data-act="sig" data-sig="${id}"><b>${m.length}</b><span>${x.l()}</span><small>${m.slice(0,4).map(s=>s.tk).join(" · ")||"none right now"}</small></button>`}).join("");
@@ -265,9 +269,9 @@ function renderOverview(){const M=MARKETS[MK];
   // histogram
   const bins=[...Array(10)].map((_,i)=>({a:i-5,b:i-4,n:0}));ASSETS.forEach(s=>bins[clamp(Math.floor(s.h+5),0,9)].n++);
   const mx=Math.max(...bins.map(b=>b.n),1),W=460,Hh=200,bw=W/10;
-  $("ovHist").innerHTML=`<svg viewBox="0 0 ${W} ${Hh+26}" role="img" aria-label="HCI distribution">${bins.map((b,i)=>{const h=b.n/mx*(Hh-26),x=i*bw+4,y=Hh-h;
-    return`<rect class="bar" data-act="hbin" data-min="${b.a}" data-max="${b.b}" x="${x}" y="${y}" width="${bw-8}" height="${Math.max(h,2)}" rx="4" fill="${hciHue(b.a+.5)}" opacity="${b.n?0.9:0.25}"><title>${b.n} stocks with HCI ${b.a} to ${b.b}</title></rect>${b.n?`<text x="${x+(bw-8)/2}" y="${y-6}" text-anchor="middle" font-family="IBM Plex Mono" font-size="11" fill="${HEX.text}">${b.n}</text>`:""}`}).join("")}
-    ${[-5,-3,0,3,5].map(t=>`<text x="${(t+5)*bw}" y="${Hh+18}" text-anchor="${t===-5?"start":t===5?"end":"middle"}" font-family="IBM Plex Mono" font-size="11" fill="${HEX.muted}">${t>0?"+":""}${t}</text>`).join("")}
+  $("ovHist").innerHTML=`<svg viewBox="0 0 ${W} ${Hh+26}" role="img" aria-label="Price Meter distribution">${bins.map((b,i)=>{const h=b.n/mx*(Hh-26),x=i*bw+4,y=Hh-h;
+    return`<rect class="bar" data-act="hbin" data-min="${b.a}" data-max="${b.b}" x="${x}" y="${y}" width="${bw-8}" height="${Math.max(h,2)}" rx="4" fill="${hciHue(b.a+.5)}" opacity="${b.n?0.9:0.25}"><title>${b.n} stocks with Price Meter ${b.a} to ${b.b}</title></rect>${b.n?`<text x="${x+(bw-8)/2}" y="${y-6}" text-anchor="middle" font-family="ui-monospace" font-size="11" fill="${HEX.text}">${b.n}</text>`:""}`}).join("")}
+    ${[-5,-3,0,3,5].map(t=>`<text x="${(t+5)*bw}" y="${Hh+18}" text-anchor="${t===-5?"start":t===5?"end":"middle"}" font-family="ui-monospace" font-size="11" fill="${HEX.muted}">${t>0?"+":""}${t}</text>`).join("")}
     <line x1="${5*bw}" y1="0" x2="${5*bw}" y2="${Hh}" stroke="${HEX.dim}" stroke-dasharray="3 4"/></svg>`;
   // setups
   const top=side=>ASSETS.filter(s=>s.setup.side===side).sort((a,b)=>b.setup[side]-a.setup[side]||(side==="bull"?a.h-b.h:b.h-a.h)).slice(0,6);
@@ -288,7 +292,7 @@ function renderFeed(el,max){el.innerHTML=S.feed.slice(0,max).map(e=>`<button cla
 function renderMap(){
   const M=S.map;
   if(M.mode==="fund"&&MK!=="crypto")M.mode="hci";
-  $("mapMode").innerHTML=[["chg","Price"],["hci","HCI"],["zone","Hill Zones"],["setup","Confluence"],...(MK==="crypto"?[["fund","Funding"]]:[])].map(([k,l])=>`<button data-act="map-mode" data-v="${k}" aria-pressed="${M.mode===k}">${l}</button>`).join("");
+  $("mapMode").innerHTML=[["chg","Price"],["hci","Price Meter"],["zone","Liquidity Zones"],["setup","Confluence"],...(MK==="crypto"?[["fund","Funding"]]:[])].map(([k,l])=>`<button data-act="map-mode" data-v="${k}" aria-pressed="${M.mode===k}">${l}</button>`).join("");
   $("mapPeriod").hidden=M.mode!=="chg";
   $("mapPeriod").innerHTML=["1D","1W","1M","3M"].map(k=>`<button data-act="map-period" data-v="${k}" aria-pressed="${M.period===k}">${k}</button>`).join("");
   $("mapSize").innerHTML=[["cap","Market cap"],["eq","Equal"]].map(([k,l])=>`<button data-act="map-size" data-v="${k}" aria-pressed="${M.size===k}">${l}</button>`).join("");
@@ -319,8 +323,8 @@ function renderMap(){
 function showTip(s,e){const tp=$("tip");tp.hidden=false;
   tp.innerHTML=`<div class="hd"><b>${s.tk}</b><span class="mono ${pc(s.chg)}">${fmtPct(s.chg)}</span></div><div class="mut" style="font-size:11.5px">${esc(s.name)} · ${s.sector}</div>
     <div style="margin-top:8px">${spark(s.spark,222,40)}</div>
-    <dl><dt>Price</dt><dd>${fmtP(s.price)}</dd><dt>HCI</dt><dd style="color:${hciHue(s.h)}">${fmtH(s.h)} · ${hciWord(s.h)}</dd><dt>Hill zone</dt><dd>${s.zone.status}</dd>
-    <dt>Divergence</dt><dd>${s.div?s.div.type+"ish":"none"}</dd><dt>Golden zone</dt><dd>${s.golden.inZone?"inside":"no"}</dd><dt>Confluence</dt><dd>${s.setup.side} ${s.setup.score}/5</dd>${s.deriv?.funding!=null?`<dt>Funding</dt><dd>${fmtFund(s.deriv.funding)}</dd><dt>OI 24h</dt><dd>${s.deriv.oiChg24h!=null?fmtPct(s.deriv.oiChg24h):"—"}</dd>`:""}</dl>`;
+    <dl><dt>Price</dt><dd>${fmtP(s.price)}</dd><dt>Price Meter</dt><dd style="color:${hciHue(s.h)}">${fmtH(s.h)} · ${hciWord(s.h)}</dd><dt>Liquidity zone</dt><dd>${s.zone.status}</dd>
+    <dt>Momentum Signal</dt><dd>${s.div?s.div.type+"ish":"none"}</dd><dt>Golden zone</dt><dd>${s.golden.inZone?"inside":"no"}</dd><dt>Confluence</dt><dd>${s.setup.side} ${s.setup.score}/5</dd>${s.deriv?.funding!=null?`<dt>Funding</dt><dd>${fmtFund(s.deriv.funding)}</dd><dt>OI 24h</dt><dd>${s.deriv.oiChg24h!=null?fmtPct(s.deriv.oiChg24h):"—"}</dd>`:""}</dl>`;
   tp.style.left=Math.min(e.clientX+16,innerWidth-tp.offsetWidth-10)+"px";tp.style.top=Math.min(e.clientY+16,innerHeight-tp.offsetHeight-10)+"px"}
 const hideTip=()=>$("tip").hidden=true;
 $("map").addEventListener("mousemove",e=>{const t=e.target.closest("[data-tip]");t?showTip(BY[t.dataset.tip],e):hideTip()});
@@ -334,8 +338,8 @@ const COLS=[
   {k:"chg",l:"1D",n:1,r:s=>`<span class="${pc(s.chg)}">${fmtPct(s.chg)}</span>`,cls:"mono"},
   {k:"chgW",l:"1W",n:1,r:s=>`<span class="${pc(s.chgW)}">${fmtPct(s.chgW)}</span>`,cls:"mono"},
   {k:"cap",l:"Mkt cap",n:1,r:s=>fmtCap(s.capNow),cls:"mono"},
-  {k:"h",l:"HCI",r:s=>hm(s.h)},
-  {k:"zone",l:"Hill zone",r:zoneP},{k:"div",l:"Divergence",r:divP},{k:"gold",l:"Golden zone",r:goldP},{k:"setup",l:"Confluence",r:dots},
+  {k:"h",l:"Price Meter",r:s=>hm(s.h)},
+  {k:"zone",l:"Liquidity zone",r:zoneP},{k:"div",l:"Momentum Signal",r:divP},{k:"gold",l:"Golden zone",r:goldP},{k:"setup",l:"Confluence",r:dots},
 ];
 const CCOLS=[
   {k:"tk",l:"Coin",r:s=>coinCell(s)},
@@ -346,8 +350,8 @@ const CCOLS=[
   {k:"cap",l:"Mkt cap",n:1,r:s=>fmtCap(s.capNow),cls:"mono"},
   {k:"fund",l:"Funding",n:1,r:s=>fundCell(s),cls:"mono"},
   {k:"oi",l:"OI 24h",n:1,r:s=>s.deriv?.oiChg24h!=null?`<span class="${pc(s.deriv.oiChg24h)}">${fmtPct(s.deriv.oiChg24h)}</span>`:`<span class="mut">—</span>`,cls:"mono"},
-  {k:"h",l:"HCI",r:s=>hm(s.h)},
-  {k:"zone",l:"Hill zone",r:zoneP},{k:"div",l:"Divergence",r:divP},{k:"gold",l:"Golden zone",r:goldP},{k:"setup",l:"Confluence",r:dots},
+  {k:"h",l:"Price Meter",r:s=>hm(s.h)},
+  {k:"zone",l:"Liquidity zone",r:zoneP},{k:"div",l:"Momentum Signal",r:divP},{k:"gold",l:"Golden zone",r:goldP},{k:"setup",l:"Confluence",r:dots},
 ];
 const cols=()=>MK==="crypto"?CCOLS:COLS;
 const SV={fund:s=>s.deriv?.funding??-9,oi:s=>s.deriv?.oiChg24h??-999,tk:s=>s.tk,chgM:s=>s.chgM,price:s=>s.price,chg:s=>s.chg,chgW:s=>s.chgW,cap:s=>s.capNow,h:s=>s.h,zone:s=>({buyer:0,neutral:1,seller:2})[s.zone.status],
@@ -374,7 +378,7 @@ function renderRows(){const F=S.scr,rows=filtered(),wl=activeList()?.tks||[];F.l
       <td><button class="cbx" data-act="cmp" data-tk="${s.tk}" aria-pressed="${S.cmp.has(s.tk)}" aria-label="Compare ${s.tk}"></button></td>
       <td><button class="star" data-act="watch" data-tk="${s.tk}" aria-pressed="${wl.includes(s.tk)}" aria-label="Watch ${s.tk}">★</button></td>
       ${cols().map(c=>`<td class="${c.n?"num ":""}${c.cls||""} ${c.k==="price"?fl:""}">${c.r(s)}</td>`).join("")}</tr>`}).join("")
-    :`<tr><td colspan="${cols().length+2}" class="empty">No ${MARKETS[MK].noun} match every filter right now. Remove a filter or widen the HCI range.</td></tr>`;
+    :`<tr><td colspan="${cols().length+2}" class="empty">No ${MARKETS[MK].noun} match every filter right now. Remove a filter or widen the Price Meter range.</td></tr>`;
   ASSETS.forEach(s=>lastPx[s.tk]=s.price)}
 function syncRange(){const F=S.scr;$("hrMin").value=F.hmin;$("hrMax").value=F.hmax;$("hrLbl").textContent=`${fmtH(F.hmin)} to ${fmtH(F.hmax)}`;
   const a=(F.hmin+5)*10,b=(F.hmax+5)*10;$("hrFill").style.cssText=`left:calc(8px + (100% - 16px) * ${a/100});width:calc((100% - 16px) * ${(b-a)/100});background-size:${100/((b-a)/100||1)}% 100%;background-position:${a/((100-(b-a))||1)*100}% 0`}
@@ -385,7 +389,7 @@ $("scrQ").addEventListener("input",e=>{S.scr.q=e.target.value.trim().toLowerCase
 $("scrCap").addEventListener("change",e=>{S.scr.cap=+e.target.value;enterScreener()});
 $("densSeg").addEventListener("click",e=>{const b=e.target.closest("[data-d]");if(!b)return;CFG.density=b.dataset.d;store.set("cfg",CFG);enterScreener()});
 function moveSel(d){const L=S.scr.list;if(!L.length)return;let i=L.indexOf(S.scr.sel);i=clamp(i<0?0:i+d,0,L.length-1);S.scr.sel=L[i];renderRows();$("r-"+CSS.escape(L[i]))?.scrollIntoView({block:"nearest"})}
-function csv(){const rows=filtered();const head=["Ticker","Company","Sector","Price","Chg1D%","Chg1W%","MktCapB","HCI","HillZone","Divergence","GoldenZone","BullScore","BearScore"];
+function csv(){const rows=filtered();const head=["Ticker","Company","Sector","Price","Chg1D%","Chg1W%","MktCapB","Price Meter","LiquidityZones","Momentum Signal","GoldenZone","BullScore","BearScore"];
   return[head.join(","),...rows.map(s=>[s.tk,`"${s.name}"`,s.sector,fmtP(s.price).replace(/,/g,""),s.chg.toFixed(2),s.chgW.toFixed(2),s.capNow>0?s.capNow.toFixed(0):"",s.h.toFixed(2),s.zone.status,s.div?.type||"",s.golden.inZone?"yes":"",s.setup.bull,s.setup.bear].join(","))].join("\n")}
 
 /* ---------- chart ---------- */
@@ -397,7 +401,7 @@ function enterChart(){const C=S.chart;if(!BY[C.tk])C.tk=ASSETS[0].tk;if(!C.v)res
   $("chTf").innerHTML=[["D","Daily"],["W","Weekly"]].map(([k,l])=>`<button data-act="ch-tf" data-v="${k}" aria-pressed="${C.tf===k}">${l}</button>`).join("");
   $("chRange").innerHTML=(C.tf==="D"&&MK==="crypto"?[["3M",90],["6M",180],["1Y",365],["2Y",730]]:RANGES[C.tf]).map(([l,n])=>`<button data-act="ch-range" data-v="${n}" aria-pressed="${Math.round(C.v.count)===n}">${l}</button>`).join("");
   $("chType").innerHTML=[["candle","Candles"],["line","Line"]].map(([k,l])=>`<button data-act="ch-type" data-v="${k}" aria-pressed="${C.type===k}">${l}</button>`).join("");
-  const OV=[["patterns","Patterns",HEX.gold],["zones","Hill Zones",HEX.green],["golden","Golden Zone",HEX.gold],["heat","HCI Heatmap",HEX.orange],["div","Divergence",HEX.red],["fib","Fib levels",HEX.gold2],["sma20","SMA 20","#7aa7ff"],["sma50","SMA 50","#b58cff"]];
+  const OV=[["patterns","Patterns",HEX.gold],["zones","Liquidity Zones",HEX.green],["golden","Golden Zone",HEX.gold],["heat","Price Meter Heat Map",HEX.orange],["div","Momentum Signal",HEX.red],["fib","Fib levels",HEX.gold2],["sma20","SMA 20","#7aa7ff"],["sma50","SMA 50","#b58cff"]];
   $("chOv").innerHTML=OV.map(([k,l,c])=>`<button class="chip" style="--c:${c}" data-act="ch-ov" data-v="${k}" aria-pressed="${C.ov[k]}"><i></i>${l}</button>`).join("");
   refreshChart()}
 function refreshChart(){const s=BY[S.chart.tk];
@@ -407,19 +411,19 @@ function drawMain(){const C=S.chart,src=chartSrc();
   chInfo=drawChart(chCv,src,{start:C.v.end-C.v.count,end:C.v.end,ov:C.ov,type:C.type,hover:C.hover});
   const i=chInfo?.idx??src.bars.length-1,b=src.bars[i],h=src.hci[i],d=src.dates[i];
   $("chRead").innerHTML=`<span><b>${d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</b></span><span>O <b>${fmtP(b.o)}</b></span><span>H <b>${fmtP(b.h)}</b></span><span>L <b>${fmtP(b.l)}</b></span><span>C <b>${fmtP(b.c)}</b></span>
-    <span>Chg <b class="${pc(b.c-b.o)}">${fmtPct((b.c/(src.bars[i-1]||b).c-1)*100)}</b></span><span>HCI <b style="color:${isNaN(h)?"":hciHue(h)}">${fmtH(h)}</b></span>${C.ov.sma50?`<span>SMA50 <b>${isNaN(src.sma50[i])?"—":fmtP(src.sma50[i])}</b></span>`:""}`}
+    <span>Chg <b class="${pc(b.c-b.o)}">${fmtPct((b.c/(src.bars[i-1]||b).c-1)*100)}</b></span><span>Price Meter <b style="color:${isNaN(h)?"":hciHue(h)}">${fmtH(h)}</b></span>${C.ov.sma50?`<span>SMA50 <b>${isNaN(src.sma50[i])?"—":fmtP(src.sma50[i])}</b></span>`:""}`}
 function patternCards(src){return `<div class="card"><div class="ct">Pattern recognition</div>${src.patterns?.length?src.patterns.map(p=>`<div class="pattern-reading"><div class="row"><b>${esc(p.name)}</b><span class="pill ${p.direction==='bull'?'buy':'sell'}">${p.status==='pending-close'?'Awaiting close':p.status==='confirmed'?'Price-confirmed':p.status}</span></div><dl class="kv"><dt>Breakout ${p.direction==='bull'?'above':'below'}</dt><dd>${fmtP(p.breakout)}</dd><dt>Invalidation zone</dt><dd>${fmtP(p.invalidation.low)}–${fmtP(p.invalidation.high)}</dd></dl></div>`).join(''):'<p class="mut">No qualifying pattern in the recent candles.</p>'}<p class="pattern-note">Rule-based candidates. Breakouts require a completed candle; the latest candle cannot confirm one. Invalidation is a price zone, not a guaranteed stop.</p></div>`}
 function renderChartSide(){const s=BY[S.chart.tk],src=chartSrc(),z=src.zone,g=src.golden,h=src.hci[src.hci.length-1],last=src.bars[src.bars.length-1].c,wl=activeList();
   const dist=l=>fmtPct((l/last-1)*100);
   $("chSide").innerHTML=`
   ${patternCards(src)}
-  <div class="card"><div class="ct">Hill Conviction Index · ${S.chart.tf==="W"?"weekly":"daily"}</div>
+  <div class="card"><div class="ct">Price Meter · ${S.chart.tf==="W"?"weekly":"daily"}</div>
     <div class="vmeter"><div class="bar"><b style="top:${(5-h)*10}%"></b></div><div style="display:flex;flex-direction:column;justify-content:space-between;gap:10px">
       <div class="scale"><span class="dn">+5 too high</span><span>0</span><span class="up">−5 too low</span></div></div></div>
     <div class="row" style="justify-content:space-between"><span class="big" style="color:${hciHue(h)}">${fmtH(h)}</span><span class="pill" style="color:${hciHue(h)};border-color:currentColor"><i></i>${hciWord(h)}</span></div></div>
   <div class="card"><div class="ct">Toolkit readout</div><dl class="kv">
-    <dt>Hill zone</dt><dd>${z.status==="buyer"?`<span class="pill buy"><i></i>Buyer</span>`:z.status==="seller"?`<span class="pill sell"><i></i>Seller</span>`:`<span class="pill"><i></i>Neutral</span>`}</dd>
-    <dt>Divergence</dt><dd>${src.div?(src.div.type==="bull"?`<span class="pill buy"><i></i>Bullish</span>`:`<span class="pill sell"><i></i>Bearish</span>`):"none"}</dd>
+    <dt>Liquidity zone</dt><dd>${z.status==="buyer"?`<span class="pill buy"><i></i>Buyer</span>`:z.status==="seller"?`<span class="pill sell"><i></i>Seller</span>`:`<span class="pill"><i></i>Neutral</span>`}</dd>
+    <dt>Momentum Signal</dt><dd>${src.div?(src.div.type==="bull"?`<span class="pill buy"><i></i>Bullish</span>`:`<span class="pill sell"><i></i>Bearish</span>`):"none"}</dd>
     <dt>Golden zone</dt><dd>${fmtP(g.bot)}–${fmtP(g.top)}${g.inZone?` <span class="pill gz"><i></i>In</span>`:""}</dd>
     <dt>Confluence</dt><dd>${dots(s)}</dd></dl></div>
   <div class="card"><div class="ct">Key levels</div><div class="lvl">
@@ -442,7 +446,7 @@ function drawChart(cv,src,o){
   const i0=Math.max(0,Math.floor(start)),i1=Math.min(n-1,Math.ceil(end)-1);if(i1<i0)return null;
   let lo=Infinity,hi=-Infinity;for(let i=i0;i<=i1;i++){if(b[i].l<lo)lo=b[i].l;if(b[i].h>hi)hi=b[i].h}
   const pad=(hi-lo)*.08;lo-=pad;hi+=pad;const Y=v=>top+(hi-v)/(hi-lo)*(pB-top),YH=h=>hT+(5-h)/10*(hB-hT);
-  g.font=`${K?10:11}px "IBM Plex Mono",monospace`;g.textBaseline="middle";
+  g.font=`${K?10:11}px "ui-monospace",monospace`;g.textBaseline="middle";
   // backgrounds
   g.fillStyle=rgba(HEX.card2,.5);g.fillRect(pL,hT,PW,hB-hT);
   if(!K){g.strokeStyle="rgba(255,255,255,.05)";g.lineWidth=1;g.fillStyle=HEX.muted;g.textAlign="left";
@@ -455,13 +459,13 @@ function drawChart(cv,src,o){
   if(ov.golden){const G=src.golden,x0=Math.max(X(G.from)-bw/2,pL),y1=Y(G.top),y2=Y(G.bot);
     const gr=g.createLinearGradient(0,y1,0,y2);gr.addColorStop(0,rgba(HEX.gold,.22));gr.addColorStop(1,rgba(HEX.gold,.1));g.fillStyle=gr;g.fillRect(x0,y1,W-pR-x0,y2-y1);
     g.strokeStyle=rgba(HEX.gold,.85);g.setLineDash([5,4]);g.beginPath();g.moveTo(x0,y1);g.lineTo(W-pR,y1);g.moveTo(x0,y2);g.lineTo(W-pR,y2);g.stroke();g.setLineDash([]);
-    if(!K){g.fillStyle=HEX.gold;g.textAlign="left";g.font=`600 10px "IBM Plex Mono",monospace`;g.fillText("GOLDEN ZONE  0.5 – 0.618",x0+8,y1-9);g.font=`11px "IBM Plex Mono",monospace`}}
+    if(!K){g.fillStyle=HEX.gold;g.textAlign="left";g.font=`600 10px "ui-monospace",monospace`;g.fillText("GOLDEN ZONE  0.5 – 0.618",x0+8,y1-9);g.font=`11px "ui-monospace",monospace`}}
   if(ov.fib&&!K){const G=src.golden;g.setLineDash([2,4]);g.lineWidth=1;g.textAlign="left";for(const f of G.fibs){const y=Y(f.p);if(y<top||y>pB)continue;g.strokeStyle=rgba(HEX.gold2,.5);g.beginPath();g.moveTo(pL,y);g.lineTo(W-pR,y);g.stroke();g.fillStyle=rgba(HEX.gold2,.9);g.fillText(f.f.toFixed(3),pL+6,y-7)}g.setLineDash([])}
   const zoneBand=(z,c,tag)=>{const y=Y(z.level);if(y<top-10||y>pB+10)return null;const hh=Math.max(6,Math.abs(Y(z.level*1.006)-Y(z.level*.994)));
     g.fillStyle=rgba(c,.13);g.fillRect(pL,y-hh/2,PW,hh);g.strokeStyle=rgba(c,.75);g.setLineDash([6,5]);g.lineWidth=1;g.beginPath();g.moveTo(pL,y-hh/2);g.lineTo(W-pR,y-hh/2);g.moveTo(pL,y+hh/2);g.lineTo(W-pR,y+hh/2);g.stroke();g.setLineDash([]);
     g.strokeStyle=c;g.lineWidth=1.5;g.beginPath();g.moveTo(pL,y);g.lineTo(W-pR,y);g.stroke();
-    if(!K){g.font=`600 10px "IBM Plex Mono",monospace`;const txt=`${tag} ZONE · ${z.touches}×`,tw=g.measureText(txt).width;g.fillStyle=rgba(HEX.bg,.85);g.strokeStyle=rgba(c,.6);
-      roundRect(g,pL+8,y-hh/2-20,tw+24,18,9);g.fill();g.stroke();g.fillStyle=c;g.beginPath();g.arc(pL+17,y-hh/2-11,3,0,7);g.fill();g.textAlign="left";g.fillText(txt,pL+25,y-hh/2-11);g.font=`11px "IBM Plex Mono",monospace`}
+    if(!K){g.font=`600 10px "ui-monospace",monospace`;const txt=`${tag} ZONE · ${z.touches}×`,tw=g.measureText(txt).width;g.fillStyle=rgba(HEX.bg,.85);g.strokeStyle=rgba(c,.6);
+      roundRect(g,pL+8,y-hh/2-20,tw+24,18,9);g.fill();g.stroke();g.fillStyle=c;g.beginPath();g.arc(pL+17,y-hh/2-11,3,0,7);g.fill();g.textAlign="left";g.fillText(txt,pL+25,y-hh/2-11);g.font=`11px "ui-monospace",monospace`}
     return y};
   const tags=[];if(ov.zones){src.zone.sellers.forEach(z=>{const y=zoneBand(z,HEX.red,"SELLER");if(y!=null)tags.push([y,z.level,HEX.red])});src.zone.buyers.forEach(z=>{const y=zoneBand(z,HEX.green,"BUYER");if(y!=null)tags.push([y,z.level,HEX.green])})}
   // price
@@ -477,25 +481,25 @@ function drawChart(cv,src,o){
   if(ov.div&&src.div){const d=src.div,c=d.type==="bull"?HEX.green:HEX.red;g.strokeStyle=c;g.lineWidth=2.2;g.setLineDash([]);
     g.beginPath();g.moveTo(X(d.a.i),Y(d.a.p));g.lineTo(X(d.b.i),Y(d.b.p));g.stroke();g.beginPath();g.moveTo(X(d.a.i),YH(d.a.h));g.lineTo(X(d.b.i),YH(d.b.h));g.stroke();
     for(const p of[d.a,d.b]){g.fillStyle=HEX.bg;g.lineWidth=2;g.beginPath();g.arc(X(p.i),Y(p.p),4.5,0,7);g.fill();g.stroke();g.beginPath();g.arc(X(p.i),YH(p.h),4,0,7);g.fill();g.stroke()}
-    if(!K){g.fillStyle=c;g.textAlign="center";g.font=`600 10px "IBM Plex Mono",monospace`;g.fillText(d.type==="bull"?"BULLISH DIVERGENCE":"BEARISH DIVERGENCE",X(d.b.i),d.type==="bull"?Y(d.b.p)+18:Y(d.b.p)-16);g.font=`11px "IBM Plex Mono",monospace`}}
+    if(!K){g.fillStyle=c;g.textAlign="center";g.font=`600 10px "ui-monospace",monospace`;g.fillText(d.type==="bull"?"BULLISH DIVERGENCE":"BEARISH DIVERGENCE",X(d.b.i),d.type==="bull"?Y(d.b.p)+18:Y(d.b.p)-16);g.font=`11px "ui-monospace",monospace`}}
   if(ov.patterns&&!K){g.save();g.beginPath();g.rect(pL,top,PW,pB-top);g.clip();for(const p of (src.patterns||[]).slice(0,3)){if(p.end<i0||p.start>i1)continue;
     const color=p.direction==='bull'?HEX.green:HEX.red;g.strokeStyle=color;g.lineWidth=2;g.setLineDash([4,3]);g.beginPath();p.points.forEach((pt,i)=>i?g.lineTo(X(pt.i),Y(pt.p)):g.moveTo(X(pt.i),Y(pt.p)));g.stroke();g.setLineDash([]);
     const x=Math.max(pL,X(p.start)),zone=p.invalidation;g.fillStyle=rgba(HEX.red,.12);g.fillRect(x,Y(zone.high),W-pR-x,Y(zone.low)-Y(zone.high));
     g.strokeStyle=HEX.gold;g.setLineDash([5,4]);g.beginPath();g.moveTo(x,Y(p.breakout));g.lineTo(W-pR,Y(p.breakout));g.stroke();g.setLineDash([]);
-    g.fillStyle=color;g.font='600 10px "IBM Plex Mono",monospace';g.textAlign='left';g.fillText(p.name+' · '+p.status,x+4,clamp(Y(p.breakout)-9,top+10,pB-10));
+    g.fillStyle=color;g.font='600 10px "ui-monospace",monospace';g.textAlign='left';g.fillText(p.name+' · '+p.status,x+4,clamp(Y(p.breakout)-9,top+10,pB-10));
   }g.restore();}
-  // HCI pane
+  // Price Meter pane
   g.fillStyle=rgba(HEX.red,.09);g.fillRect(pL,YH(5),PW,YH(CFG.hi)-YH(5));g.fillStyle=rgba(HEX.green,.09);g.fillRect(pL,YH(CFG.lo),PW,YH(-5)-YH(CFG.lo));
   g.strokeStyle="rgba(255,255,255,.12)";g.setLineDash([3,4]);g.lineWidth=1;[0,CFG.hi,CFG.lo].forEach(v=>{g.beginPath();g.moveTo(pL,YH(v));g.lineTo(W-pR,YH(v));g.stroke()});g.setLineDash([]);
   const hg=g.createLinearGradient(0,hT,0,hB);hg.addColorStop(0,HEX.red);hg.addColorStop(.28,HEX.orange);hg.addColorStop(.5,HEX.gold);hg.addColorStop(.72,HEX.lime);hg.addColorStop(1,HEX.green);
   g.strokeStyle=hg;g.lineWidth=K?1.6:2;g.lineJoin="round";g.beginPath();let f=true;for(let i=i0;i<=i1;i++){const h=src.hci[i];if(isNaN(h))continue;f?(g.moveTo(X(i),YH(h)),f=false):g.lineTo(X(i),YH(h))}g.stroke();
   g.restore();
   const lh=src.hci[n-1];if(i1===n-1){g.fillStyle=hciHue(lh);g.beginPath();g.arc(X(n-1),YH(lh),K?3:4.5,0,7);g.fill();g.strokeStyle=HEX.bg;g.lineWidth=2;g.stroke()}
-  if(!K){g.fillStyle=HEX.muted;g.textAlign="left";g.font=`600 10px "IBM Plex Mono",monospace`;g.fillText("HCI",pL+8,hT+11);g.fillStyle=hciHue(lh);g.fillText(fmtH(lh),pL+36,hT+11);g.font=`11px "IBM Plex Mono",monospace`;
+  if(!K){g.fillStyle=HEX.muted;g.textAlign="left";g.font=`600 10px "ui-monospace",monospace`;g.fillText("Price Meter",pL+8,hT+11);g.fillStyle=hciHue(lh);g.fillText(fmtH(lh),pL+92,hT+11);g.font=`11px "ui-monospace",monospace`;
     g.fillStyle=HEX.muted;[[5,"+5"],[CFG.hi,fmtH(CFG.hi)],[0,"0"],[CFG.lo,fmtH(CFG.lo)],[-5,"−5"]].forEach(([v,t])=>g.fillText(t,W-pR+8,YH(v)));
     for(const[y,l,c]of tags){g.fillStyle=c;roundRect(g,W-pR+3,y-9,pR-6,18,4);g.fill();g.fillStyle=HEX.bg;g.fillText(fmtP(l),W-pR+8,y)}
     const lc=b[n-1].c,ly=Y(lc);if(ly>top&&ly<pB){g.strokeStyle=rgba(HEX.gold,.6);g.setLineDash([2,3]);g.beginPath();g.moveTo(pL,ly);g.lineTo(W-pR,ly);g.stroke();g.setLineDash([]);
-      g.fillStyle=HEX.gold;roundRect(g,W-pR+3,ly-10,pR-6,20,4);g.fill();g.fillStyle=HEX.bg;g.font=`600 11px "IBM Plex Mono",monospace`;g.fillText(fmtP(lc),W-pR+8,ly);g.font=`11px "IBM Plex Mono",monospace`}}
+      g.fillStyle=HEX.gold;roundRect(g,W-pR+3,ly-10,pR-6,20,4);g.fill();g.fillStyle=HEX.bg;g.font=`600 11px "ui-monospace",monospace`;g.fillText(fmtP(lc),W-pR+8,ly);g.font=`11px "ui-monospace",monospace`}}
   let idx=null;if(o.hover&&o.hover.x>pL&&o.hover.x<W-pR){idx=clamp(Math.floor((o.hover.x-pL)/bw+start),i0,i1);const x=Math.round(X(idx))+.5;
     g.strokeStyle="rgba(245,243,236,.35)";g.setLineDash([3,3]);g.lineWidth=1;g.beginPath();g.moveTo(x,top);g.lineTo(x,hB);g.stroke();
     const hy=o.hover.y;if(hy>top&&hy<pB){g.beginPath();g.moveTo(pL,hy);g.lineTo(W-pR,hy);g.stroke();g.setLineDash([]);const v=hi-(hy-top)/(pB-top)*(hi-lo);g.fillStyle=HEX.card3;roundRect(g,W-pR+3,hy-10,pR-6,20,4);g.fill();g.fillStyle=HEX.text;g.textAlign="left";g.fillText(fmtP(v),W-pR+8,hy)}
@@ -511,8 +515,7 @@ chCv.addEventListener("pointermove",e=>{const r=chCv.getBoundingClientRect();S.c
   if(drag&&chInfo){S.chart.v.end=drag.end-(e.clientX-drag.x)/chInfo.bw;clampView()}drawMain()});
 chCv.addEventListener("pointerup",()=>drag=null);chCv.addEventListener("pointercancel",()=>drag=null);
 chCv.addEventListener("pointerleave",()=>{if(!drag){S.chart.hover=null;drawMain()}});
-chCv.addEventListener("wheel",e=>{e.preventDefault();if(!chInfo)return;const v=S.chart.v,r=chCv.getBoundingClientRect(),fx=clamp((e.clientX-r.left-chInfo.pL)/(r.width-chInfo.pL-chInfo.pR),0,1);
-  const start=v.end-v.count,anchor=start+fx*v.count,nc=v.count*(e.deltaY>0?1.12:1/1.12);v.count=nc;v.end=anchor+(1-fx)*nc;clampView();drawMain();syncRangeBtns()},{passive:false});
+bindChartGestures(chCv,{cancelDrag:()=>{drag=null},pan:dx=>{if(!chInfo)return;S.chart.v.end+=dx/chInfo.bw;clampView();drawMain()},zoom:(factor,clientX)=>{if(!chInfo)return;const v=S.chart.v,r=chCv.getBoundingClientRect(),fx=clamp((clientX-r.left-chInfo.pL)/(r.width-chInfo.pL-chInfo.pR),0,1),anchor=v.end-v.count+fx*v.count;v.count=clamp(v.count*factor,15,chartSrc().bars.length+5);v.end=anchor+(1-fx)*v.count;clampView();drawMain();syncRangeBtns()}});
 chCv.addEventListener("dblclick",()=>{resetView();enterChart()});
 function syncRangeBtns(){$("chRange").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",Math.round(S.chart.v.count)===+b.dataset.v))}
 function stepTicker(d){const L=S.scr.list.length?S.scr.list:ASSETS.map(s=>s.tk);let i=L.indexOf(S.chart.tk);S.chart.tk=L[(i+d+L.length)%L.length];resetView(S.chart.v?.count);enterChart()}
@@ -535,13 +538,13 @@ function renderDrawer(){const s=BY[S.drawer];if(!s)return;const z=s.zone,g=s.gol
       <div class="row"><button class="btn gold" data-act="chart" data-tk="${s.tk}">Open full chart + toolkit</button><button class="btn" data-act="watch" data-tk="${s.tk}">${inW?"★ Watching":"☆ Watch"}</button><button class="btn" data-act="alert" data-tk="${s.tk}">Set alert</button><button class="btn" data-act="cmp" data-tk="${s.tk}">${S.cmp.has(s.tk)?"✓ Comparing":"+ Compare"}</button></div>
       <canvas id="dCv" aria-label="${s.tk} chart with toolkit overlays"></canvas>
       <div class="perf">${[["1D",s.chg],["1W",s.chgW],["1M",s.chgM],["3M",s.chg3M]].map(([l,v])=>`<div><span>${l}</span><b class="mono ${pc(v)}">${fmtPct(v)}</b></div>`).join("")}</div>
-      <div class="card" style="padding:14px"><div class="ct">Hill Conviction Index</div><div class="row" style="justify-content:space-between"><span class="big" style="font-size:38px;color:${hciHue(s.h)}">${fmtH(s.h)}</span><span class="pill" style="color:${hciHue(s.h)};border-color:currentColor"><i></i>${hciWord(s.h)}</span></div>
-        <div style="position:relative;height:10px;border-radius:5px;background:var(--grad)"><b style="position:absolute;top:50%;left:${(s.h+5)*10}%;width:18px;height:18px;border-radius:50%;background:#0b0b10;border:3px solid var(--text);transform:translate(-50%,-50%)"></b></div>
+      <div class="card" style="padding:14px"><div class="ct">Price Meter</div><div class="row" style="justify-content:space-between"><span class="big" style="font-size:38px;color:${hciHue(s.h)}">${fmtH(s.h)}</span><span class="pill" style="color:${hciHue(s.h)};border-color:currentColor"><i></i>${hciWord(s.h)}</span></div>
+        <div style="position:relative;height:10px;border-radius:5px;background:var(--grad)"><b style="position:absolute;top:50%;left:${(s.h+5)*10}%;width:18px;height:18px;border-radius:50%;background:#041019;border:3px solid var(--text);transform:translate(-50%,-50%)"></b></div>
         <div class="row mono" style="justify-content:space-between;font-size:11px;color:var(--muted)"><span>−5 too low</span><span>0</span><span>+5 too high</span></div></div>
       <div class="card" style="padding:14px"><div class="ct" style="--c:${side==="bull"?HEX.green:HEX.red}">Confluence checklist · ${side==="bull"?"bullish":"bearish"} ${st[side]}/5</div><div class="checks">
-        ${side==="bull"?ck(s.h<=CFG.lo,`HCI too low (${fmtH(s.h)}) <span class="mut">· 2 pts</span>`)+ck(s.h<0&&s.h>CFG.lo,"HCI below zero <span class='mut'>· 1 pt</span>")+ck(z.status==="buyer",`In a buyer zone${z.status==="buyer"?` at ${fmtP(z.near.level)} (${z.near.touches}×)`:""}`)+ck(s.div?.type==="bull","Bullish divergence")+ck(g.inZone&&g.dir==="bull","Pulled back into the golden zone")
-        :ck(s.h>=CFG.hi,`HCI too high (${fmtH(s.h)}) <span class="mut">· 2 pts</span>`)+ck(s.h>0&&s.h<CFG.hi,"HCI above zero <span class='mut'>· 1 pt</span>")+ck(z.status==="seller",`In a seller zone${z.status==="seller"?` at ${fmtP(z.near.level)} (${z.near.touches}×)`:""}`)+ck(s.div?.type==="bear","Bearish divergence")+ck(g.inZone&&g.dir==="bear","Bounced into the golden zone")}</div></div>
-      <div class="card" style="padding:14px"><div class="ct">Hill Zones</div><div class="lvl">
+        ${side==="bull"?ck(s.h<=CFG.lo,`Price Meter too low (${fmtH(s.h)}) <span class="mut">· 2 pts</span>`)+ck(s.h<0&&s.h>CFG.lo,"Price Meter below zero <span class='mut'>· 1 pt</span>")+ck(z.status==="buyer",`In a buyer zone${z.status==="buyer"?` at ${fmtP(z.near.level)} (${z.near.touches}×)`:""}`)+ck(s.div?.type==="bull","Bullish Momentum Signal")+ck(g.inZone&&g.dir==="bull","Pulled back into the golden zone")
+        :ck(s.h>=CFG.hi,`Price Meter too high (${fmtH(s.h)}) <span class="mut">· 2 pts</span>`)+ck(s.h>0&&s.h<CFG.hi,"Price Meter above zero <span class='mut'>· 1 pt</span>")+ck(z.status==="seller",`In a seller zone${z.status==="seller"?` at ${fmtP(z.near.level)} (${z.near.touches}×)`:""}`)+ck(s.div?.type==="bear","Bearish Momentum Signal")+ck(g.inZone&&g.dir==="bear","Bounced into the golden zone")}</div></div>
+      <div class="card" style="padding:14px"><div class="ct">Liquidity Zones</div><div class="lvl">
         ${z.sellers.slice().reverse().map(x=>`<div><span class="dn">Seller · ${x.touches}×</span><span>${fmtP(x.level)}</span><span class="mut">${fmtPct((x.level/s.price-1)*100)}</span></div>`).join("")||`<div><span class="mut">No seller zone overhead</span><span></span><span></span></div>`}
         <div><span class="gold">Price</span><span class="gold">${fmtP(s.price)}</span><span></span></div>
         ${z.buyers.map(x=>`<div><span class="up">Buyer · ${x.touches}×</span><span>${fmtP(x.level)}</span><span class="mut">${fmtPct((x.level/s.price-1)*100)}</span></div>`).join("")||`<div><span class="mut">No buyer zone below</span><span></span><span></span></div>`}</div></div>
@@ -559,11 +562,11 @@ function toggleCmp(tk){if(S.cmp.has(tk))S.cmp.delete(tk);else{if(S.cmp.size>=4){
 function renderCmpBar(){const b=$("cmpBar");b.hidden=!S.cmp.size;b.innerHTML=`<span class="disclaimer" style="letter-spacing:.14em">COMPARE</span>${[...S.cmp].map((t,i)=>`<button class="chip" data-act="cmp" data-tk="${t}" style="--c:${CMPC[i]}"><i></i>${t} ✕</button>`).join("")}<button class="btn gold sm" data-act="cmp-open" ${S.cmp.size<2?"disabled style='opacity:.5'":""}>Compare ${S.cmp.size}</button><button class="btn ghost sm" data-act="cmp-clear">Clear</button>`}
 function openCompare(){if(S.cmp.size<2){toast("Pick at least two stocks","Tick the box next to a stock in the screener.",null,HEX.orange);return}const m=$("cmpModal");$("scrim").hidden=false;m.hidden=false;
   m.innerHTML=`<div class="mh"><h3>Compare</h3><span class="mut">6-month performance and toolkit readings</span><div class="sp"></div><button class="iconbtn" data-act="close-modal" aria-label="Close">✕</button></div>
-  <div class="mb"><div id="cmpLeg" class="row"></div><canvas id="cmpCv" style="width:100%;height:300px;display:block"></canvas><div class="tablewrap" style="max-height:none"><table style="min-width:640px"><thead><tr><th>Ticker</th><th class="num">Price</th><th class="num">6M</th><th>HCI</th><th>Hill zone</th><th>Divergence</th><th>Golden</th><th>Confluence</th></tr></thead><tbody id="cmpBody"></tbody></table></div></div>`;
+  <div class="mb"><div id="cmpLeg" class="row"></div><canvas id="cmpCv" style="width:100%;height:300px;display:block"></canvas><div class="tablewrap" style="max-height:none"><table style="min-width:640px"><thead><tr><th>Ticker</th><th class="num">Price</th><th class="num">6M</th><th>Price Meter</th><th>Liquidity zone</th><th>Momentum Signal</th><th>Golden</th><th>Confluence</th></tr></thead><tbody id="cmpBody"></tbody></table></div></div>`;
   drawCompare()}
 function drawCompare(){const cv=$("cmpCv");if(!cv)return;const tks=[...S.cmp],N=126,dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);
   const ser=tks.map(t=>{const b=BY[t].bars,base=b[b.length-N].c;return b.slice(-N).map(x=>(x.c/base-1)*100)});let lo=Math.min(0,...ser.flat()),hi=Math.max(0,...ser.flat());const p=(hi-lo)*.08;lo-=p;hi+=p;
-  const pL=8,pR=56,X=i=>pL+i/(N-1)*(W-pL-pR),Y=v=>10+(hi-v)/(hi-lo)*(H-30);g.font='11px "IBM Plex Mono",monospace';g.textBaseline="middle";
+  const pL=8,pR=56,X=i=>pL+i/(N-1)*(W-pL-pR),Y=v=>10+(hi-v)/(hi-lo)*(H-30);g.font='11px "ui-monospace",monospace';g.textBaseline="middle";
   const st=niceStep((hi-lo)/5);for(let v=Math.ceil(lo/st)*st;v<hi;v+=st){g.strokeStyle=v===0?"rgba(255,255,255,.25)":"rgba(255,255,255,.05)";g.beginPath();g.moveTo(pL,Y(v));g.lineTo(W-pR,Y(v));g.stroke();g.fillStyle=HEX.muted;g.fillText(`${v>0?"+":""}${v.toFixed(0)}%`,W-pR+8,Y(v))}
   ser.forEach((a,k)=>{g.strokeStyle=CMPC[k];g.lineWidth=2;g.beginPath();a.forEach((v,i)=>i?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v)));g.stroke();g.fillStyle=CMPC[k];g.beginPath();g.arc(X(N-1),Y(a[N-1]),3.5,0,7);g.fill()});
   $("cmpLeg").innerHTML=tks.map((t,k)=>`<span class="chip" style="--c:${CMPC[k]}" aria-pressed="true"><i></i>${t} <span class="mono ${pc(ser[k][N-1])}">${fmtPct(ser[k][N-1])}</span></span>`).join("");
@@ -579,7 +582,7 @@ function enterWatch(){const l=activeList();
 function renderWatchBody(){const l=activeList();if(!l){$("wlBody").innerHTML=`<tr><td colspan="10" class="empty">Create a list to start tracking stocks.</td></tr>`;$("wlStats").innerHTML="";return}
   const m=l.tks.map(t=>BY[t]).filter(Boolean);
   if(m.length){const avg=m.reduce((a,s)=>a+s.h,0)/m.length,best=m.slice().sort((a,b)=>b.chg-a.chg)[0],worst=m.slice().sort((a,b)=>a.chg-b.chg)[0],day=m.reduce((a,s)=>a+s.chg,0)/m.length;
-    $("wlStats").innerHTML=`<div class="stat"><span>Avg HCI</span><b style="color:${hciHue(avg)}">${fmtH(avg)}</b></div><div class="stat"><span>Avg move today</span><b class="${pc(day)}">${fmtPct(day)}</b></div>
+    $("wlStats").innerHTML=`<div class="stat"><span>Avg Price Meter</span><b style="color:${hciHue(avg)}">${fmtH(avg)}</b></div><div class="stat"><span>Avg move today</span><b class="${pc(day)}">${fmtPct(day)}</b></div>
       <div class="stat"><span>Best</span><b class="up">${best.tk} ${fmtPct(best.chg)}</b></div><div class="stat"><span>Worst</span><b class="dn">${worst.tk} ${fmtPct(worst.chg)}</b></div>
       <div class="stat"><span>Active signals</span><b>${m.filter(s=>s.zone.status!=="neutral"||s.div||s.golden.inZone).length}/${m.length}</b></div>`}else $("wlStats").innerHTML="";
   $("wlBody").innerHTML=m.length?m.map(s=>`<tr data-act="drawer" data-tk="${s.tk}"><td><div class="tkc"><span class="tk">${s.tk}</span><span class="nm">${esc(s.name)}</span></div></td><td>${spark(s.spark)}</td><td class="num mono">${fmtP(s.price)}</td><td class="num mono ${pc(s.chg)}">${fmtPct(s.chg)}</td><td>${hm(s.h)}</td><td>${zoneP(s)}</td><td>${divP(s)}</td><td>${goldP(s)}</td><td>${dots(s)}</td><td><button class="btn ghost sm" data-act="watch" data-tk="${s.tk}">Remove</button></td></tr>`).join("")
@@ -623,14 +626,14 @@ let actx=null;function beep(force){if(!CFG.sound&&!force)return;try{actx=actx||n
 /* ---------- live signal feed ---------- */
 const snap=s=>({band:s.h<=CFG.lo?"low":s.h>=CFG.hi?"high":"mid",zone:s.zone.status,div:s.div?.type||null,gold:s.golden.inZone});
 function diffEvents(s,p){const n=snap(s),ev=[];
-  if(n.band!==p.band&&n.band!=="mid")ev.push({text:`HCI hit ${n.band==="low"?"too low":"too high"} (${fmtH(s.h)})`,side:n.band==="low"?"bull":"bear"});
+  if(n.band!==p.band&&n.band!=="mid")ev.push({text:`Price Meter hit ${n.band==="low"?"too low":"too high"} (${fmtH(s.h)})`,side:n.band==="low"?"bull":"bear"});
   if(n.zone!==p.zone&&n.zone!=="neutral")ev.push({text:`Entered ${n.zone} zone at ${fmtP(s.zone.near.level)}`,side:n.zone==="buyer"?"bull":"bear"});
   if(n.div&&n.div!==p.div)ev.push({text:`${n.div==="bull"?"Bullish":"Bearish"} divergence printed`,side:n.div});
   if(n.gold&&!p.gold)ev.push({text:`Moved into the golden zone`,side:"gold"});
   ev.forEach(e=>pushEvent({...e,tk:s.tk,mk:s.mk,t:Date.now()}))}
 function pushEvent(e){const f=S.feedBy[e.mk];f.unshift(e);f.length=Math.min(f.length,150);S.unreadBy[e.mk]++;if(!$("bell").hidden&&e.mk===MK)renderBell()}
 function seedFeed(mk){const now=Date.now(),ev=[],add=(s,text,side)=>ev.push({tk:s.tk,mk,text,side,t:now,seed:true});
-  MARKETS[mk].items.slice().sort((a,b)=>b.capNow-a.capNow).forEach(s=>{if(s.h<=CFG.lo)add(s,`HCI is too low (${fmtH(s.h)})`,"bull");if(s.h>=CFG.hi)add(s,`HCI is too high (${fmtH(s.h)})`,"bear");
+  MARKETS[mk].items.slice().sort((a,b)=>b.capNow-a.capNow).forEach(s=>{if(s.h<=CFG.lo)add(s,`Price Meter is too low (${fmtH(s.h)})`,"bull");if(s.h>=CFG.hi)add(s,`Price Meter is too high (${fmtH(s.h)})`,"bear");
   if(s.zone.status!=="neutral")add(s,`In a ${s.zone.status} zone near ${fmtP(s.zone.near.level)}`,s.zone.status==="buyer"?"bull":"bear");
   if(s.div)add(s,`${s.div.type==="bull"?"Bullish":"Bearish"} divergence active`,s.div.type);if(s.golden.inZone)add(s,"Inside the golden zone","gold")});
   S.feedBy[mk]=ev;S.unreadBy[mk]=0;feedSeen=now}
@@ -713,7 +716,7 @@ function renderCryptoOverview(){const M=MARKETS.crypto,R=M.research,g=R.global,f
   if(f?.length){const v=f.at(-1).value,cx=110,cy=110,r=86,a=Math.PI*(1-v/100),nx=cx+(r-18)*Math.cos(a),ny=cy-(r-18)*Math.sin(a);
     $("ocFng").innerHTML=`<svg viewBox="0 0 220 128" style="width:100%;max-width:300px;margin:0 auto;display:block" role="img" aria-label="Fear and Greed ${v}"><defs><linearGradient id="fgg" x1="0" x2="1"><stop offset="0" stop-color="${HEX.green}"/><stop offset=".5" stop-color="${HEX.gold}"/><stop offset="1" stop-color="${HEX.red}"/></linearGradient></defs>
       <path d="M${cx-r} ${cy} A${r} ${r} 0 0 1 ${cx+r} ${cy}" fill="none" stroke="url(#fgg)" stroke-width="12" stroke-linecap="round"/><line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="${HEX.text}" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="7" fill="${HEX.bg}" stroke="${HEX.text}" stroke-width="3"/>
-      <text x="${cx}" y="${cy-30}" text-anchor="middle" font-family="Anton" font-size="34" fill="${HEX.text}">${v}</text><text x="18" y="126" font-family="IBM Plex Mono" font-size="9" fill="${HEX.green}">FEAR</text><text x="202" y="126" text-anchor="end" font-family="IBM Plex Mono" font-size="9" fill="${HEX.red}">GREED</text></svg>
+      <text x="${cx}" y="${cy-30}" text-anchor="middle" font-family="Inter" font-weight="800" font-size="34" fill="${HEX.text}">${v}</text><text x="18" y="126" font-family="ui-monospace" font-size="9" fill="${HEX.green}">FEAR</text><text x="202" y="126" text-anchor="end" font-family="ui-monospace" font-size="9" fill="${HEX.red}">GREED</text></svg>
       <div class="state" style="text-align:center;font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase">${esc(f.at(-1).label)}</div>
       <div class="row mut" style="justify-content:space-between"><span class="mono" style="font-size:11px">Last 30 days</span>${spark(f.map(x=>x.value),180,30)}</div>`}else $("ocFng").innerHTML=loading();
   const oi=rows.reduce((a,s)=>a+(s.deriv.oiUsd||0),0),wf=oi?rows.reduce((a,s)=>a+(s.deriv.oiUsd||0)*s.deriv.funding,0)/oi:0,L=rows.reduce((a,s)=>a+(s.deriv.liq?.long||0),0),Sh=rows.reduce((a,s)=>a+(s.deriv.liq?.short||0),0);
@@ -742,7 +745,7 @@ function renderDeriv(){const M=MARKETS.crypto,rows=ASSETS.filter(s=>s.deriv?.fun
     <div class="ct">Largest recent</div><div class="whfeed">${big.map(whaleRow).join("")||`<p class="mut">Liquidations over ${fmtUsd(M.status.whaleMinUsd?.liquidation||1e5)} will appear here.</p>`}</div>`;
   const D=S.dv,key={tk:s=>s.tk,price:s=>s.price,fund:s=>s.deriv.funding,oi:s=>s.deriv.oiUsd||0,oi24:s=>s.deriv.oiChg24h??-999,oi7:s=>s.deriv.oiChg7d??-999,ls:s=>s.deriv.ls?.ratio||0,liq:s=>(s.deriv.liq?.long||0)+(s.deriv.liq?.short||0),h:s=>s.h}[D.sort]||(s=>s.deriv.oiUsd||0);
   const T=rows.slice().sort((a,b)=>{const x=key(a),y=key(b);return(x<y?-1:x>y?1:0)*D.dir});
-  $("dvHead").innerHTML=[["tk","Coin"],["price","Price"],["fund","Funding 8h"],["apr","APR"],["oi","Open interest"],["oi24","OI 24h"],["oi7","OI 7d"],["ls","Long / short"],["liq","Liquidations L / S"],["h","HCI"]]
+  $("dvHead").innerHTML=[["tk","Coin"],["price","Price"],["fund","Funding 8h"],["apr","APR"],["oi","Open interest"],["oi24","OI 24h"],["oi7","OI 7d"],["ls","Long / short"],["liq","Liquidations L / S"],["h","Price Meter"]]
     .map(([k,l])=>k==="apr"?`<th class="num">${l}</th>`:`<th class="${["tk","ls","h","oi7"].includes(k)?"":"num"}" ${D.sort===k?`aria-sort="${D.dir>0?"ascending":"descending"}"`:""}><button data-act="dv-sort" data-k="${k}">${l}${D.sort===k?(D.dir>0?" ▲":" ▼"):""}</button></th>`).join("");
   $("dvBody").innerHTML=T.map(s=>{const d=s.deriv,ls=d.ls;return`<tr data-act="drawer" data-tk="${s.tk}"><td>${coinCell(s)}</td><td class="num mono">${fmtP(s.price)}</td><td class="num mono">${fundCell(s)}</td><td class="num mono mut">${(d.funding*3*365*100).toFixed(1)}%</td><td class="num mono">${fmtUsd(d.oiUsd)}</td>
     <td class="num mono ${d.oiChg24h==null?"mut":pc(d.oiChg24h)}">${d.oiChg24h==null?"—":fmtPct(d.oiChg24h)}</td><td>${d.oiSeries?.length>2?spark(d.oiSeries,80,24):"—"} <span class="mono ${pc(d.oiChg7d||0)}" style="font-size:11px">${d.oiChg7d==null?"":fmtPct(d.oiChg7d)}</span></td>
@@ -778,9 +781,9 @@ function barsList(items){const mx=Math.max(...items.map(i=>i.v),1e-9);return`<di
 function areaChart(vals,ts,fmt){const W=560,H=200,lo=Math.min(...vals)*.995,hi=Math.max(...vals)*1.005,X=i=>i/(vals.length-1)*W,Y=v=>12+(hi-v)/(hi-lo)*(H-34);
   const pts=vals.map((v,i)=>`${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" "),c=vals.at(-1)>=vals[0]?HEX.green:HEX.red;
   return`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="30-day trend"><defs><linearGradient id="agr" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
-    ${[0,.5,1].map(t=>{const v=lo+(hi-lo)*t;return`<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,.06)"/><text x="4" y="${Y(v)-5}" font-family="IBM Plex Mono" font-size="11" fill="${HEX.muted}">${fmt(v)}</text>`}).join("")}
+    ${[0,.5,1].map(t=>{const v=lo+(hi-lo)*t;return`<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,.06)"/><text x="4" y="${Y(v)-5}" font-family="ui-monospace" font-size="11" fill="${HEX.muted}">${fmt(v)}</text>`}).join("")}
     <polygon points="0,${H-22} ${pts} ${W},${H-22}" fill="url(#agr)"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/><circle cx="${X(vals.length-1)-4}" cy="${Y(vals.at(-1))}" r="4" fill="${c}"/>
-    <text x="0" y="${H-4}" font-family="IBM Plex Mono" font-size="11" fill="${HEX.muted}">${new Date(ts[0]).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</text><text x="${W}" y="${H-4}" text-anchor="end" font-family="IBM Plex Mono" font-size="11" fill="${HEX.muted}">${new Date(ts.at(-1)).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</text></svg>`}
+    <text x="0" y="${H-4}" font-family="ui-monospace" font-size="11" fill="${HEX.muted}">${new Date(ts[0]).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</text><text x="${W}" y="${H-4}" text-anchor="end" font-family="ui-monospace" font-size="11" fill="${HEX.muted}">${new Date(ts.at(-1)).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</text></svg>`}
 function renderDefi(){const R=MARKETS.crypto.research,f=R.fng?.at(-1),d=R.defi,st=R.stables,dx=R.dex;
   $("dfStats").innerHTML=stat("DeFi TVL",d?`$${d.totalB.toFixed(1)}B`:"—")+stat("TVL · 24h",d?fmtPct(d.chg1d):"—",d?pc(d.chg1d):"")+stat("Stablecoin supply",st?`$${st.totalB.toFixed(1)}B`:"—")+stat("Stablecoins · 7d",st?fmtPct(st.chg7d):"—",st?pc(st.chg7d):"")+stat("DEX volume · 24h",dx?`$${dx.total24hB.toFixed(2)}B`:"—")+stat("Fear & Greed",f?`${f.value} ${f.label}`:"—");
   $("dfTvl").innerHTML=d?areaChart(d.series.map(x=>x.b),d.series.map(x=>x.t),v=>`$${v.toFixed(0)}B`)+`<div class="row mono" style="gap:16px;font-size:12px"><span>7d <b class="${pc(d.chg7d)}">${fmtPct(d.chg7d)}</b></span><span>30d <b class="${pc(d.chg30d)}">${fmtPct(d.chg30d)}</b></span></div>`:loading();
@@ -809,7 +812,7 @@ const setText=(el,v)=>{if(el.textContent!==v)el.textContent=v};
 const setAttr=(el,k,v)=>{if(el.getAttribute(k)!==v)el.setAttribute(k,v)};
 const setHTML=(el,h)=>{if(el._h!==h){el.innerHTML=h;el._h=h}};
 function landingData(mk){const M=MARKETS[mk],A=M.items,avg=A.reduce((a,s)=>a+s.h,0)/A.length;
-  const stats=[["Avg HCI",fmtH(avg),"",`color:${hciHue(avg)}`],["Too low",String(A.filter(s=>s.h<=CFG.lo).length),"up",""],["Too high",String(A.filter(s=>s.h>=CFG.hi).length),"dn",""]];
+  const stats=[["Avg Price Meter",fmtH(avg),"",`color:${hciHue(avg)}`],["Too low",String(A.filter(s=>s.h<=CFG.lo).length),"up",""],["Too high",String(A.filter(s=>s.h>=CFG.hi).length),"dn",""]];
   if(mk==="crypto"){const g=M.research.global,f=M.research.fng?.at(-1);
     stats.push(["Market cap",g?`$${g.capT.toFixed(2)}T`:"—","",""],["Fear & Greed",f?String(f.value):"—","",f?`color:${hciHue((f.value-50)/10)}`:""],["Whales · 1h",String(M.whales.filter(w=>Date.now()-w.ts<3600e3).length),"gold",""])}
   else{const ses=M.status.session;stats.push(["Session",{open:"Open",pre:"Pre-mkt",post:"After hrs",closed:"Closed"}[ses]||"—",ses==="open"?"up":"",""],["Buyer zones",String(A.filter(s=>s.zone.status==="buyer").length),"up",""],["Seller zones",String(A.filter(s=>s.zone.status==="seller").length),"dn",""])}
@@ -866,10 +869,10 @@ $("palRes").addEventListener("click",e=>{const b=e.target.closest("[data-pi]");i
 /* ---------- settings & keys ---------- */
 function openSettings(){closeAll();const m=$("setModal");$("scrim").hidden=false;m.hidden=false;
   m.innerHTML=`<div class="mh"><h3>Settings</h3><div class="sp"></div><button class="iconbtn" data-act="close-modal" aria-label="Close">✕</button></div>
-  <form class="mb" id="setForm"><div class="ct">HCI thresholds</div><div class="grid2">
+  <form class="mb" id="setForm"><div class="ct">Price Meter thresholds</div><div class="grid2">
     <label class="fld"><span>Too high at or above</span><input id="sHi" type="number" min="1" max="5" step="0.5" value="${CFG.hi}"></label>
     <label class="fld"><span>Too low at or below</span><input id="sLo" type="number" min="-5" max="-1" step="0.5" value="${CFG.lo}"></label></div>
-    <div class="ct">Hill Zones</div><div class="grid2">
+    <div class="ct">Liquidity Zones</div><div class="grid2">
     <label class="fld"><span>“In zone” distance (%)</span><input id="sProx" type="number" min="0.3" max="5" step="0.1" value="${CFG.prox}"></label>
     <label class="fld"><span>Swing clustering (%)</span><input id="sTol" type="number" min="0.3" max="5" step="0.1" value="${CFG.tol}"></label></div>
     <div class="ct">Experience</div>
@@ -924,6 +927,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
     case"map-period":S.map.period=el.dataset.v;renderMap();break;
     case"map-size":S.map.size=el.dataset.v;renderMap();break;
     case"map-focus":S.map.focus=el.dataset.v||null;renderMap();break;
+    case"toolkit-chart":go("toolkit");toolkit.select(S.chart.tk);break;
     case"ch-tf":S.chart.tf=el.dataset.v;resetView();enterChart();break;
     case"ch-range":{const v=S.chart.v,n=chartSrc().bars.length;v.count=+el.dataset.v;v.end=n+3;clampView();enterChart();break}
     case"ch-type":S.chart.type=el.dataset.v;enterChart();break;
@@ -935,7 +939,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
     case"wl-del":{if(!activeList())break;if(Date.now()-delArm>3000){delArm=Date.now();el.textContent="Click again to delete";setTimeout(()=>{if($("wlDel"))$("wlDel").textContent="Delete list"},3000);break}
       const nm=activeList().name;const gone=activeList().id;S.lists=S.lists.filter(l=>l.id!==gone);S.listId=S.lists.find(l=>l.mk===S.mk)?.id||null;delArm=0;el.textContent="Delete list";saveLists();enterWatch();toast("List deleted",nm,null,HEX.red);break}
     case"palette":openPalette();break;
-    case"settings":openSettings();break;
+    case"settings":if(S.view==="toolkit")toolkit.openSettings();else openSettings();break;
     case"keys":openKeys();break;
     case"close-modal":closeAll();break;
     case"live":setLive(!S.live);break;

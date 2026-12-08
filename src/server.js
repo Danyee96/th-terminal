@@ -95,7 +95,7 @@ if (crypto) {
 
 /* ------------------------------- Boot ------------------------------- */
 server.listen(config.port, () => {
-  log.info(`TH Terminal running at http://localhost:${config.port}`);
+  log.info(`TA Terminal running at http://localhost:${config.port}`);
   log.info(`Data provider: ${provider.label}${config.finnhubKey ? " + Finnhub real-time stream" : ""}`);
 });
 market.start().catch((e) => log.error(`Market failed to start: ${e.stack || e.message}`));
