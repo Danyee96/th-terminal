@@ -245,3 +245,13 @@ Use **Customize toolkit** or the chart's gear to edit Inputs, Style and Visibili
 The engine in `src/shared/toolkit.js` implements the screenshot-described rules: confirmed pivots, close/wick invalidation, one inversion followed by historical invalidation, bounded merge age, ATR distance removal, nearest levels, Fibonacci discovery, HCI-turn divergences, and 0.618–0.786 linear/log Golden Zones with history and bar extension. Zone lifecycle and divergence confirmations exclude the latest unfinished candle. HCI blends RSI, Stochastic RSI, MACD and Bollinger Band votes with sensitivity, EMA smoothing and display scaling. **Vote normalization, default periods and zone widths are inferred; original Pine Script was not supplied and exact signal parity is not established.** The existing terminal's formulas and alerts retain their existing behavior.
 
 Toolkit threshold alerts use this workspace's scaled Price Meter. They run in the open browser for the selected symbol/timeframe and require a timestamped fresh quote and non-stale history; they are not background/push notifications. Run `npm test` for the indicator and existing app checks.
+
+## Current production deployment (Hostinger)
+
+Production is `https://terminal.thetatoolkit.com/`, using SSH account `u308679597@81.16.31.128`, port `65002`. The app root is `/home/u308679597/domains/terminal.thetatoolkit.com/public_html`.
+
+The root `.htaccess` configures LiteSpeed's managed Node handler with Node 22. `app.cjs` bridges its CommonJS startup loader to `src/server.js`. Without this routing configuration, Hostinger's static/PHP Git publishing flow copies the repository into the document root but returns 403 at `/` because no static index exists. Application-private directories are denied by the web server; static UI files and authenticated APIs are served by Express.
+
+After publishing a new Git revision, install locked dependencies with `/opt/alt/alt-nodejs22/root/usr/bin/node /opt/alt/alt-nodejs22/root/usr/lib/node_modules/npm/bin/npm-cli.js ci --omit=dev --ignore-scripts`, then create/touch `tmp/restart.txt` in the app root. LiteSpeed manages the process; do not run a separate `npm start` daemon. Logs are stored outside the document root at `../node-runtime.log`.
+
+Preserve `.env`, `data/auth` and `data/cache` when updating the deployment. Verify `/api/health`, login, an authenticated market API and Toolkit navigation after each release. If the hosting account, app directory, or Node installation changes, update the absolute paths in `.htaccess`.

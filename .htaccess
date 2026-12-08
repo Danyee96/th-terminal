@@ -1,0 +1,15 @@
+# Hostinger/LiteSpeed Node runtime for terminal.thetatoolkit.com.
+Options -Indexes
+RewriteEngine On
+RewriteRule ^\. - [F,L]
+RewriteRule ^(?:data|src|tests|node_modules)(?:/|$) - [F,L,NC]
+RewriteRule ^(?:package(?:-lock)?\.json|app\.cjs|README\.md|Dockerfile|api\.http)$ - [F,L,NC]
+PassengerAppRoot /home/u308679597/domains/terminal.thetatoolkit.com/public_html
+PassengerBaseURI /
+PassengerAppType node
+PassengerStartupFile app.cjs
+PassengerNodejs /opt/alt/alt-nodejs22/root/usr/bin/node
+PassengerAppEnv production
+SetEnv NODE_ENV production
+SetEnv TRUST_PROXY 1
+SetEnv LSNODE_CONSOLE_LOG /home/u308679597/domains/terminal.thetatoolkit.com/node-runtime.log
