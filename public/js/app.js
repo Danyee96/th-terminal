@@ -1,3 +1,4 @@
+import { TOOLKIT_DEFAULTS, TOOLKIT_VERSION, normalizeToolkitSettings } from "/shared/toolkit.js";
 import { noGapCandle, noGapCandles } from "/shared/candles.js";
 import { bindChartGestures } from "/js/chart-gestures.js";
 
@@ -7,7 +8,7 @@ import { bindChartGestures } from "/js/chart-gestures.js";
    Indicator maths lives in /shared/indicators.js, the same file the server uses.
    ===================================================================== */
 import { mountToolkit } from "/js/toolkit.js";
-import { computeStock as engineStock, computeCore, toWeekly } from "/shared/indicators.js";
+import { computeStock as engineStock, computeCore, toWeekly, isLastBarClosed } from "/shared/indicators.js";
 
 const sessionResponse = await fetch("/api/auth/me");
 if (!sessionResponse.ok) { location.replace("/login.html"); throw new Error("Sign in required"); }
@@ -29,12 +30,13 @@ const HEX={bg:"#020910",card:"#061620",card2:"#0a202c",card3:"#10303e",text:"#f2
 function rgb(h){const n=parseInt(h.slice(1),16);return[n>>16&255,n>>8&255,n&255]}
 const rgba=(h,a)=>{const[r,g,b]=rgb(h);return`rgba(${r},${g},${b},${a})`};
 function mix(a,b,t){const A=rgb(a),B=rgb(b);return`rgb(${A.map((v,i)=>Math.round(v+(B[i]-v)*t)).join(",")})`}
-function hciHue(h){const stops=[[-5,HEX.green],[-2.2,HEX.lime],[0,HEX.gold],[2.2,HEX.orange],[5,HEX.red]];
-  for(let i=1;i<stops.length;i++)if(h<=stops[i][0]){const[a,ca]=stops[i-1],[b,cb]=stops[i];return mix(ca,cb,clamp((h-a)/(b-a),0,1))}return HEX.red}
+function hciHue(h){if(!Number.isFinite(h))return HEX.muted;const c=CFG?.toolkit||TOOLKIT_DEFAULTS;return h<0?mix(c.oversold||TOOLKIT_DEFAULTS.oversold,"#d9c14a",clamp((h+5)/5,0,1)):mix("#d9c14a",c.overbought||TOOLKIT_DEFAULTS.overbought,clamp(h/5,0,1))}
 
 /* ---------- settings & state ---------- */
+// One-time source-engine migration; keep the previous preferences for recovery.
+if(store.get("toolkitEngineVersion",0)!==TOOLKIT_VERSION){store.set("toolkitBeforeSourcePort",store.get("toolkit",{}));store.set("toolkit",TOOLKIT_DEFAULTS);store.set("toolkitEngineVersion",TOOLKIT_VERSION);}
 const CFG0={hi:3,lo:-3,prox:1.5,tol:1.5,sound:false,density:"comfy"};
-const CFG={...CFG0,...store.get("cfg",{})};
+const CFG={...CFG0,...store.get("cfg",{}),toolkit:normalizeToolkitSettings(store.get("toolkit",{}))};
 const mkScr=sel=>({group:"All",sig:new Set(),q:"",hmin:-5,hmax:5,cap:0,sort:"cap",dir:-1,sel,list:[]});
 let stockNoGap=store.get("stockNoGap",false);
 const mkChart=tk=>({tk,tf:"D",type:"candle",ov:{patterns:true,zones:true,golden:true,heat:true,div:true,fib:false,sma20:false,sma50:true},v:null,hover:null});
@@ -73,7 +75,7 @@ const CONN={state:"connecting",retry:0};
 const MARKETS={};
 let MK="stocks",ASSETS=[],BY={},SECTORS=[],THEMES=[],STATUS={};
 function calc(s){engineStock(s,CFG);s.dates=s.bars.map(b=>pd(b.d));return s}
-function weekly(s){if(!s.w){s.w={bars:toWeekly(s.bars)};s.w.dates=s.w.bars.map(b=>pd(b.d));computeCore(s.w,CFG)}return s.w}
+function weekly(s){if(!s.w){s.w={bars:toWeekly(s.bars),timeframe:"W",mk:s.mk};s.w.dates=s.w.bars.map(b=>pd(b.d));computeCore(s.w,CFG)}return s.w}
 async function getJSON(url){const r=await fetch(url);if(r.status===401){location.replace("/login.html");throw new Error("Sign in required")}if(!r.ok)throw Object.assign(new Error(`server replied ${r.status}`),{status:r.status});return r.json()}
 async function loadBootstrap(){
   const poll=setInterval(async()=>{try{const[a,b]=await Promise.all([(SESSION.markets.includes("stocks")?getJSON("/api/status"):Promise.resolve({loaded:0,total:0})),(SESSION.markets.includes("crypto")?getJSON("/api/crypto/status").catch(()=>({loaded:0,total:0})):Promise.resolve({loaded:0,total:0}))]);
@@ -104,7 +106,7 @@ function renderMacroFeed(){if(macroMarket===MK)return;macroMarket=MK;
 
 function setMarket(mk){MK=mk;S.mk=mk;const m=MARKETS[mk];ASSETS=m.items;BY=m.by;SECTORS=m.sectors;THEMES=m.themes;STATUS=m.status;renderMacroFeed()}
 setMarket(MARKETS[store.get("market","stocks")]?store.get("market","stocks"):Object.keys(MARKETS)[0]);
-const toolkit=mountToolkit({root:$("v-toolkit"),getAssets:()=>ASSETS,getMarket:()=>MK,store,onChart:tk=>openChart(tk)});
+const toolkit=mountToolkit({root:$("v-toolkit"),getAssets:()=>ASSETS,getMarket:()=>MK,store,onSettingsChange:cfg=>{CFG.toolkit=cfg;recomputeAll();refresh();},onChart:tk=>openChart(tk)});
 const recomputeAll=()=>Object.values(MARKETS).forEach(m=>m.items.forEach(calc));
 
 /* ---------- signals, presets, alerts ---------- */
@@ -133,13 +135,20 @@ const PRESETS=[
   {l:"Bullish Momentum Signals",sig:["bd"]},{l:"High confluence (bull)",sig:["cb"]},{l:"High confluence (bear)",sig:["cs"]},
   {mk:"crypto",l:"Squeeze watch",sig:["fn"],hmax:0},{mk:"crypto",l:"Overheated longs",sig:["fh"],hmin:1},{mk:"crypto",l:"OI building",sig:["oiu"]},{mk:"crypto",l:"Whale activity",sig:["wh"]},
 ];
+const sourceEvent=(s,type,direction)=>{const i=isLastBarClosed(s.bars,"D",Date.now(),s.mk)?s.bars.length-1:s.bars.length-2;return s.toolkit?.events.some(e=>e.i===i&&e.type===type&&(!direction||e.direction===direction));};
 const AT={
+  zoneNew:{l:()=>"New Liquidity Zone",t:s=>sourceEvent(s,"new-zone")},
+  zoneBreak:{l:()=>"Liquidity Zone broken",t:s=>sourceEvent(s,"break")},
+  zoneRetest:{l:()=>"Liquidity Zone retested",t:s=>sourceEvent(s,"retest")},
+  priceDiscovery:{l:()=>"Fibonacci price discovery",t:s=>sourceEvent(s,"discovery")},
+  anyMomentum:{l:()=>"Any confirmed Momentum Signal",t:s=>sourceEvent(s,"momentum")},
+  meterExtreme:{l:()=>"Price Meter enters MAX conviction",t:s=>sourceEvent(s,"meter-extreme")},
   hciBelow:{l:v=>`Price Meter at or below ${fmtH(+v)}`,v:-3,t:(s,v)=>s.h<=v},
   hciAbove:{l:v=>`Price Meter at or above ${fmtH(+v)}`,v:3,t:(s,v)=>s.h>=v},
   buyerZone:{l:()=>"Enters a buyer zone",t:s=>s.zone.status==="buyer"},
   sellerZone:{l:()=>"Enters a seller zone",t:s=>s.zone.status==="seller"},
-  bullDiv:{l:()=>"Bullish Momentum Signal prints",t:s=>s.div?.type==="bull"},
-  bearDiv:{l:()=>"Bearish Momentum Signal prints",t:s=>s.div?.type==="bear"},
+  bullDiv:{l:()=>"Bullish Momentum Signal prints",t:s=>sourceEvent(s,"momentum","bull")},
+  bearDiv:{l:()=>"Bearish Momentum Signal prints",t:s=>sourceEvent(s,"momentum","bear")},
   golden:{l:()=>"Trades into the golden zone",t:s=>s.golden.inZone},
   setupBull:{l:v=>`Bull confluence reaches ${v}/5`,v:3,t:(s,v)=>s.setup.bull>=v},
   setupBear:{l:v=>`Bear confluence reaches ${v}/5`,v:3,t:(s,v)=>s.setup.bear>=v},
@@ -220,7 +229,7 @@ function renderDataQuality(){
   const closed=MK==="stocks"&&STATUS.session!=="open";
   let state=closed?"Session closed · last regular close":age>120000?(lastTrade?"Quotes delayed/stale · last trade "+ago(lastTrade):"Awaiting timestamped market quotes"):"Market quotes updating · last trade "+ago(lastTrade);
   if(STATUS.quoteError)state="Quote provider unavailable";
-  $("dataQuality").innerHTML=`<span class="${(!closed&&age>120000)||STATUS.quoteError?"dn":"mut"}">${state}${stale?` · ${stale} cached histories`:""}${unavailable?` · ${unavailable} instruments unavailable`:""}</span><span class="mut" title="The original TA Toolkit formulas have not been provided or validated.">TA indicators: prototype formulas</span>`;
+  $("dataQuality").innerHTML=`<span class="${(!closed&&age>120000)||STATUS.quoteError?"dn":"mut"}">${state}${stale?` · ${stale} cached histories`:""}${unavailable?` · ${unavailable} instruments unavailable`:""}</span><span class="mut" title="Source-derived TA Toolkit formulas. TradingView parity still requires identical market data and reference outputs.">TA indicators · source-derived</span>`;
 }
 let sourceExpanded=false;
 function renderSource(){const m=MARKETS[MK],st=STATUS,p=st.provider||{},c=CONN.state,admin=SESSION.role==="superadmin";renderDataQuality();
@@ -399,7 +408,7 @@ const chCv=$("chCv");let chInfo=null;
 function chartSrc(){const s=BY[S.chart.tk];return S.chart.tf==="W"?weekly(s):s}
 const RANGES={D:[["3M",63],["6M",126],["1Y",252],["2Y",504]],W:[["6M",26],["1Y",52],["2Y",104]]};
 function resetView(cnt){const src=chartSrc(),n=src.bars.length;cnt=cnt||(S.chart.tf==="W"?52:126);S.chart.v={count:Math.min(cnt,n),end:n+3}}
-function enterChart(){stockNoGap=store.get("stockNoGap",false);const C=S.chart;if(!BY[C.tk])C.tk=ASSETS[0].tk;if(!C.v)resetView();
+function enterChart(){stockNoGap=store.get("stockNoGap",false);const C=S.chart;C.ov.zones=CFG.toolkit.zones;C.ov.heat=CFG.toolkit.heat;C.ov.div=CFG.toolkit.divergences;C.ov.golden=CFG.toolkit.topside||CFG.toolkit.downside;if(!BY[C.tk])C.tk=ASSETS[0].tk;if(!C.v)resetView();
   $("chTf").innerHTML=[["D","Daily"],["W","Weekly"]].map(([k,l])=>`<button data-act="ch-tf" data-v="${k}" aria-pressed="${C.tf===k}">${l}</button>`).join("");
   $("chRange").innerHTML=(C.tf==="D"&&MK==="crypto"?[["3M",90],["6M",180],["1Y",365],["2Y",730]]:RANGES[C.tf]).map(([l,n])=>`<button data-act="ch-range" data-v="${n}" aria-pressed="${Math.round(C.v.count)===n}">${l}</button>`).join("");
   $("chNoGap").hidden=MK!=="stocks";$("chNoGap").setAttribute("aria-pressed",stockNoGap);$("chNoGapNote").hidden=MK!=="stocks"||!stockNoGap||C.type!=="candle";
@@ -428,7 +437,7 @@ function renderChartSide(){const s=BY[S.chart.tk],src=chartSrc(),z=src.zone,g=sr
     <dt>Liquidity zone</dt><dd>${z.status==="buyer"?`<span class="pill buy"><i></i>Buyer</span>`:z.status==="seller"?`<span class="pill sell"><i></i>Seller</span>`:`<span class="pill"><i></i>Neutral</span>`}</dd>
     <dt>Momentum Signal</dt><dd>${src.div?(src.div.type==="bull"?`<span class="pill buy"><i></i>Bullish</span>`:`<span class="pill sell"><i></i>Bearish</span>`):"none"}</dd>
     <dt>Golden zone</dt><dd>${fmtP(g.bot)}–${fmtP(g.top)}${g.inZone?` <span class="pill gz"><i></i>In</span>`:""}</dd>
-    <dt>Confluence</dt><dd>${dots(s)}</dd></dl></div>
+    <dt>Confluence</dt><dd>${dots(src)}</dd></dl></div>
   <div class="card"><div class="ct">Key levels</div><div class="lvl">
     ${z.sellers.slice().reverse().map(x=>`<div><span class="dn">Seller ${x.touches}×</span><span>${fmtP(x.level)}</span><span class="mut">${dist(x.level)}</span></div>`).join("")}
     <div><span class="gold">Last</span><span class="gold">${fmtP(last)}</span><span></span></div>
@@ -457,14 +466,10 @@ function drawChart(cv,src,o){
     let pm=-1,lx=-99;g.textAlign="center";for(let i=i0;i<=i1;i++){const d=src.dates[i],m=d.getMonth();if(m!==pm&&i>i0){const x=Math.round(X(i))+.5;if(x-lx>56){g.beginPath();g.moveTo(x,top);g.lineTo(x,hB);g.stroke();
       g.fillText(m===0?String(d.getFullYear()):d.toLocaleDateString(undefined,{month:"short"}),x,H-axH/2);lx=x}}pm=m}}
   g.save();g.beginPath();g.rect(pL,0,PW,H);g.clip();
-  if(ov.heat)for(let i=i0;i<=i1;i++){const h=src.hci[i];if(isNaN(h)||Math.abs(h)<1.2)continue;const t=clamp((Math.abs(h)-1.2)/3.3,0,1);
-    g.fillStyle=rgba(h<0?HEX.green:HEX.red,.05+t*.22);g.fillRect(X(i)-bw/2,top,bw+.6,pB-top)}
-  if(ov.golden){const G=src.golden,x0=Math.max(X(G.from)-bw/2,pL),y1=Y(G.top),y2=Y(G.bot);
-    const gr=g.createLinearGradient(0,y1,0,y2);gr.addColorStop(0,rgba(HEX.gold,.22));gr.addColorStop(1,rgba(HEX.gold,.1));g.fillStyle=gr;g.fillRect(x0,y1,W-pR-x0,y2-y1);
-    g.strokeStyle=rgba(HEX.gold,.85);g.setLineDash([5,4]);g.beginPath();g.moveTo(x0,y1);g.lineTo(W-pR,y1);g.moveTo(x0,y2);g.lineTo(W-pR,y2);g.stroke();g.setLineDash([]);
-    if(!K){g.fillStyle=HEX.gold;g.textAlign="left";g.font=`600 10px "ui-monospace",monospace`;g.fillText("GOLDEN ZONE  0.5 – 0.618",x0+8,y1-9);g.font=`11px "ui-monospace",monospace`}}
+  if(ov.heat&&src.toolkit)for(let i=i0;i<=i1;i++){const h=src.hci[i],conv=Math.min(1,Math.abs(h)/5);if(!Number.isFinite(h)||conv<=.125)continue;const a=src.toolkit.atr[i]*.4,nt=Math.min(i+1,n-1);g.fillStyle=rgba(h<0?HEX.green:HEX.red,Math.round(conv*40)/100);g.beginPath();g.moveTo(X(i)-bw/2,Y(src.toolkit.heatTop[i]+a));g.lineTo(X(i)+bw/2,Y(src.toolkit.heatTop[nt]+a));g.lineTo(X(i)+bw/2,Y(src.toolkit.heatBottom[nt]-a));g.lineTo(X(i)-bw/2,Y(src.toolkit.heatBottom[i]-a));g.closePath();g.fill();}
+  if(ov.golden)for(const G of src.toolkit?.goldens||[]){const x0=Math.max(X(G.from)-bw/2,pL),x1=Math.min(W-pR,X(G.right)),y1=Y(G.high),y2=Y(G.low);if(x1<=x0)continue;const col=G.up?HEX.gold:HEX.orange;g.fillStyle=rgba(col,.2);g.fillRect(x0,y1,x1-x0,y2-y1);g.strokeStyle=col;g.strokeRect(x0,y1,x1-x0,y2-y1);if(!K){g.fillStyle=col;g.textAlign="left";g.fillText("GOLDEN ZONE  0.618 – 0.786",x0+8,y1-9);}}
   if(ov.fib&&!K){const G=src.golden;g.setLineDash([2,4]);g.lineWidth=1;g.textAlign="left";for(const f of G.fibs){const y=Y(f.p);if(y<top||y>pB)continue;g.strokeStyle=rgba(HEX.gold2,.5);g.beginPath();g.moveTo(pL,y);g.lineTo(W-pR,y);g.stroke();g.fillStyle=rgba(HEX.gold2,.9);g.fillText(f.f.toFixed(3),pL+6,y-7)}g.setLineDash([])}
-  const zoneBand=(z,c,tag)=>{const y=Y(z.level);if(y<top-10||y>pB+10)return null;const hh=Math.max(6,Math.abs(Y(z.level*1.006)-Y(z.level*.994)));
+  const zoneBand=(z,c,tag)=>{const y=Y(z.level);if(y<top-10||y>pB+10)return null;const hh=Math.max(2,Math.abs(Y(z.high)-Y(z.low)));
     g.fillStyle=rgba(c,.13);g.fillRect(pL,y-hh/2,PW,hh);g.strokeStyle=rgba(c,.75);g.setLineDash([6,5]);g.lineWidth=1;g.beginPath();g.moveTo(pL,y-hh/2);g.lineTo(W-pR,y-hh/2);g.moveTo(pL,y+hh/2);g.lineTo(W-pR,y+hh/2);g.stroke();g.setLineDash([]);
     g.strokeStyle=c;g.lineWidth=1.5;g.beginPath();g.moveTo(pL,y);g.lineTo(W-pR,y);g.stroke();
     if(!K){g.font=`600 10px "ui-monospace",monospace`;const txt=`${tag} ZONE · ${z.touches}×`,tw=g.measureText(txt).width;g.fillStyle=rgba(HEX.bg,.85);g.strokeStyle=rgba(c,.6);
@@ -481,10 +486,7 @@ function drawChart(cv,src,o){
     if(bw>=3){const yo=Y(k.o),yc=Y(k.c),bwid=Math.max(1,bw*.66);up?(g.fillStyle=rgba(c,.9)):(g.fillStyle=c);g.fillRect(x-bwid/2,Math.min(yo,yc),bwid,Math.max(1,Math.abs(yc-yo)))}}
   const line=(arr,c)=>{g.strokeStyle=c;g.lineWidth=1.4;g.beginPath();let f=true;for(let i=i0;i<=i1;i++){const v=arr[i];if(isNaN(v))continue;f?(g.moveTo(X(i),Y(v)),f=false):g.lineTo(X(i),Y(v))}g.stroke()};
   if(ov.sma20)line(src.sma20,"#7aa7ff");if(ov.sma50)line(src.sma50,"#b58cff");
-  if(ov.div&&src.div){const d=src.div,c=d.type==="bull"?HEX.green:HEX.red;g.strokeStyle=c;g.lineWidth=2.2;g.setLineDash([]);
-    g.beginPath();g.moveTo(X(d.a.i),Y(d.a.p));g.lineTo(X(d.b.i),Y(d.b.p));g.stroke();g.beginPath();g.moveTo(X(d.a.i),YH(d.a.h));g.lineTo(X(d.b.i),YH(d.b.h));g.stroke();
-    for(const p of[d.a,d.b]){g.fillStyle=HEX.bg;g.lineWidth=2;g.beginPath();g.arc(X(p.i),Y(p.p),4.5,0,7);g.fill();g.stroke();g.beginPath();g.arc(X(p.i),YH(p.h),4,0,7);g.fill();g.stroke()}
-    if(!K){g.fillStyle=c;g.textAlign="center";g.font=`600 10px "ui-monospace",monospace`;g.fillText(d.type==="bull"?"BULLISH DIVERGENCE":"BEARISH DIVERGENCE",X(d.b.i),d.type==="bull"?Y(d.b.p)+18:Y(d.b.p)-16);g.font=`11px "ui-monospace",monospace`}}
+  if(ov.div)for(const d of [...(src.toolkit?.divergences||[]),...(src.toolkit?.pendingSignals||[])]){const c=d.type==="bull"?HEX.green:HEX.red;g.globalAlpha=d.status==='pending'?.35:1;g.strokeStyle=c;g.lineWidth=1;g.setLineDash([]);if(CFG.toolkit?.connecting&&d.status!=='pending'){g.beginPath();g.moveTo(X(d.a.i),Y(d.a.p));g.lineTo(X(d.b.i),Y(d.b.p));g.stroke();}g.fillStyle=c;g.textAlign="center";g.font=`600 10px "ui-monospace",monospace`;g.fillText("MS",X(d.b.i),d.type==="bull"?Y(d.b.p)+18:Y(d.b.p)-16);g.globalAlpha=1;}
   if(ov.patterns&&!K){g.save();g.beginPath();g.rect(pL,top,PW,pB-top);g.clip();for(const p of (src.patterns||[]).slice(0,3)){if(p.end<i0||p.start>i1)continue;
     const color=p.direction==='bull'?HEX.green:HEX.red;g.strokeStyle=color;g.lineWidth=2;g.setLineDash([4,3]);g.beginPath();p.points.forEach((pt,i)=>i?g.lineTo(X(pt.i),Y(pt.p)):g.moveTo(X(pt.i),Y(pt.p)));g.stroke();g.setLineDash([]);
     const x=Math.max(pL,X(p.start)),zone=p.invalidation;g.fillStyle=rgba(HEX.red,.12);g.fillRect(x,Y(zone.high),W-pR-x,Y(zone.low)-Y(zone.high));
@@ -935,7 +937,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
     case"ch-range":{const v=S.chart.v,n=chartSrc().bars.length;v.count=+el.dataset.v;v.end=n+3;clampView();enterChart();break}
     case"ch-no-gap":stockNoGap=!stockNoGap;store.set("stockNoGap",stockNoGap);enterChart();break;
     case"ch-type":S.chart.type=el.dataset.v;enterChart();break;
-    case"ch-ov":S.chart.ov[el.dataset.v]=!S.chart.ov[el.dataset.v];enterChart();break;
+    case"ch-ov":{const key=el.dataset.v,on=!S.chart.ov[key],keys={zones:["zones"],heat:["heat"],div:["divergences"],golden:["topside","downside"]}[key];S.chart.ov[key]=on;if(keys){for(const k of keys)CFG.toolkit[k]=on;store.set("toolkit",CFG.toolkit);recomputeAll();}enterChart();break;}
     case"ch-reset":resetView();enterChart();break;
     case"ch-prev":stepTicker(-1);break;case"ch-next":stepTicker(1);break;
     case"ch-full":{const c=$("chCard");(document.fullscreenElement?document.exitFullscreen():c.requestFullscreen?.())?.catch?.(()=>{});setTimeout(drawMain,200);break}

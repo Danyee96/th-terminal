@@ -90,16 +90,19 @@ Today's candle only updates during the regular session (9:30–16:00 ET). Before
 
 Every provider returns the same shapes, so caching, live candles, indicators and the UI work unchanged.
 
-## Plugging in the real TH Toolkit formulas
+## Source-derived TA Toolkit calculations
 
-The indicator maths in `src/shared/indicators.js` is a **prototype approximation**. To match the TradingView toolkit, replace the bodies of:
+`src/shared/toolkit.js` ports the supplied Pine Script v6 rules, with Pine-style rolling primitives in `src/shared/pine-math.js`. `src/shared/indicators.js` adapts this same engine for APIs, dashboard, screener, charts and alerts. The reference script is retained at `references/ta-toolkit-original.pine`; it is attributed to fluxchart and licensed under MPL 2.0 (`LICENSES/MPL-2.0.txt`).
 
-- `computeHCI()`: Hill Conviction Index, −5 … +5
-- `computeHillZones()`: buyer and seller zones
-- `computeDivergence()`
-- `computeGoldenZone()`
+The Price Meter blends RSI(14), SMA(3) of Stochastic RSI(14), MACD(12,26,9) normalized by the histogram's 100-bar population standard deviation, and Bollinger %B(20,2). The source's per-sensitivity denominators, EMA smoothing and display scaling replace the old approximations. All other terminal readings use the canonical −5 to +5 scale; the Toolkit can display −1 to +1.
 
-Keep the return shapes the same and the rest of the app follows. The thresholds (too high / too low, zone distance) can also be changed per user in **Settings** inside the app.
+Liquidity Zones use Wilder ATR(14), equal-high/low and high-volume merge contributions, 0.1 ATR padding, a 0.8 ATR merge-height cap, 100-zone retention, one inversion, historical invalidation and nearest-zone display filtering. Fibonacci discovery uses the prior 200-bar high, swing-low anchor, 100-bar cooldown and 0.15 ATR zone padding. The supplied source hardcodes confirmation mode off: liquidity/volume signals merge into existing zones but do not independently create unmatched zones.
+
+Momentum Signals appear as pending MS labels, then require a directional close on the next completed candle. Failed candidates are removed and the reference can retry. Golden Zones follow developing legs from confirmed anchor swings, use 0.618–0.786 linear/log retracements, retain optional history, and stop five bars beyond the first close through the 0.786 boundary. The heat ribbon follows EMA(3) highs/lows ±0.4 ATR, using the source's 0.125 conviction cutoff and opacity.
+
+First use migrates older browser preferences to the original defaults and backs them up under `toolkitBeforeSourcePort`. Momentum Signals, connecting lines, Golden Zones and invalidated-zone display start off; Golden Zone log calculations start on. Existing account data, watchlists and no-gap preferences remain intact. Optional features such as the extra Price Meter pane, search, source-vote breakdown and no-gap candles are terminal enhancements.
+
+Tests cover independently calculated numeric references and signal lifecycle rules. They are not TradingView-export fixtures: numerical/chart parity still requires identical OHLCV, session settings, warmup history and reference outputs. Flat zero-range Stochastic RSI is explicitly neutralized to avoid undefined/fabricated conviction. Callers identify completed daily/weekly/monthly bars; today's stock daily candle is eligible after the regular 16:00 New York close. Live or unsupported intervals remain conservative. This validates implementation behavior, not predictive trading performance.
 
 ---
 
@@ -226,7 +229,7 @@ Home opens the current market dashboard for single-market users and superadmins,
 
 Only real provider data is served. Invalid candles are rejected; unavailable instruments and stale cached histories are identified. Nasdaq quote timestamps preserve their actual exchange time, older quotes cannot overwrite newer trades, and no market-cap estimates are seeded. Binance daily kline streams provide official OHLCV updates alongside its live ticker stream. Crypto return periods use 7/30/90 calendar days; stock periods use 5/21/63 sessions. Crypto candle precision is preserved to twelve decimal places. Alerts are skipped when price timestamps are stale or history refreshes have failed.
 
-The TH formulas remain documented prototypes. Real price data does not prove signal reliability. Matching the original toolkit requires its official formulas; evaluating predictive accuracy requires a defined signal/backtest protocol with historical outcomes. There is no claim of validated trading accuracy. Data-source delay and regional availability still apply.
+The formulas are derived from the supplied original source. Real price data does not prove signal reliability. Numerical parity requires identical data and reference outputs; predictive accuracy requires a defined backtest protocol. There is no claim of validated trading accuracy. Data-source delay and regional availability still apply.
 
 ## Pattern recognition
 
@@ -238,13 +241,13 @@ REST stock and crypto summaries also include a `patterns` array. Tests exercise 
 
 ## TA Toolkit workspace
 
-The **TA Toolkit** navigation tab provides a dedicated candlestick workspace with Liquidity Zones, Price Meter (HCI + heat ribbon), Momentum Signal (divergences), and Golden Zone Detector. The chart supports daily, weekly and monthly candles, pan/zoom, crosshairs, logarithmic price scale, fullscreen and PNG export. Weekly/monthly candles aggregate the existing daily feed; tick, intraday and range feeds are not implemented. Visibility preferences for those intervals are stored for future feed support.
+The **TA Toolkit** navigation tab provides a dedicated candlestick workspace with Liquidity Zones, Price Meter (meter + heat ribbon), Momentum Signal (divergences), and Golden Zone Detector. The chart supports daily, weekly and monthly candles, pan/zoom, crosshairs, logarithmic price scale, fullscreen and PNG export. Weekly/monthly candles aggregate the existing daily feed; tick, intraday and range feeds are not implemented. Visibility preferences for those intervals are stored for future feed support.
 
-Use **Customize toolkit** or the chart's gear to edit Inputs, Style and Visibility. Each setting has an accessible info button; reference help text is transcribed from the supplied screenshots. Apply saves preferences per account in this browser; Cancel discards edits. Settings changes recalculate this workspace, independently of the legacy Chart/screener indicator engine. The top settings button opens Toolkit settings while this tab is active.
+Use **Customize toolkit** or the chart's gear to edit Inputs, Style and Visibility. Each setting has an accessible info button; reference help text is transcribed from the supplied screenshots. Apply saves preferences per account in this browser; Cancel discards edits. Settings changes recalculate both this workspace and the terminal's other views through the shared engine. The top settings button opens Toolkit settings while this tab is active.
 
-The engine in `src/shared/toolkit.js` implements the screenshot-described rules: confirmed pivots, close/wick invalidation, one inversion followed by historical invalidation, bounded merge age, ATR distance removal, nearest levels, Fibonacci discovery, HCI-turn divergences, and 0.618–0.786 linear/log Golden Zones with history and bar extension. Zone lifecycle and divergence confirmations exclude the latest unfinished candle. HCI blends RSI, Stochastic RSI, MACD and Bollinger Band votes with sensitivity, EMA smoothing and display scaling. **Vote normalization, default periods and zone widths are inferred; original Pine Script was not supplied and exact signal parity is not established.** The existing terminal's formulas and alerts retain their existing behavior.
+The source-derived engine and its calculation details are documented above. The Toolkit, standard charts and screener share the same formulas and browser settings; server APIs use source defaults unless configured otherwise.
 
-Toolkit threshold alerts use this workspace's scaled Price Meter. They run in the open browser for the selected symbol/timeframe and require a timestamped fresh quote and non-stale history; they are not background/push notifications. Run `npm test` for the indicator and existing app checks.
+Toolkit threshold alerts use this workspace's scaled Price Meter. Optional source-event notifications cover zone creation, retests, breaks, price discovery, confirmed Momentum Signals and extreme-meter transitions without replaying history on enable. The main Alerts view also exposes these event types. They run in the open browser for the selected symbol/timeframe and require a timestamped fresh quote and non-stale history; they are not background/push notifications. Run `npm test` for the indicator and existing app checks.
 
 ## Current production deployment (Hostinger)
 

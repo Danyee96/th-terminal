@@ -40,3 +40,5 @@
 @media(max-width:600px){.tk-symbol-picker{width:100%;max-width:none}.tk-symbol-popover{width:100%;}.tk-symbol-results{max-height:240px}}
 
 #tkCanvas{touch-action:pan-y}
+
+.tk-source-events{font-size:12px;color:var(--muted);line-height:1.6}.tk-source-events input{accent-color:var(--accent)}.tk-vote-details{padding:12px 16px;border-top:1px solid var(--line2);font-size:12px;color:var(--muted);background:var(--card)}.tk-vote-details summary{cursor:pointer}.tk-vote-details #tkVotes{display:flex;gap:18px;flex-wrap:wrap;padding-top:12px;font-family:var(--mono);font-size:11px}

@@ -1,15 +1,6 @@
+import { computeToolkit, toolkitHCI, TOOLKIT_DEFAULTS } from "./toolkit.js";
 import { detectPatterns } from "./patterns.js";
-/**
- * TH indicator engine — shared by the Node server and the browser.
- * The browser loads this exact file from /shared/indicators.js, so keep it
- * dependency-free and environment-neutral (no Node or DOM APIs).
- *
- * NOTE: these are prototype formulas. Replace the bodies of computeHCI,
- * computeHillZones, computeDivergence and computeGoldenZone with the
- * TH Toolkit's real logic so the terminal matches the TradingView indicators.
- *
- * A "series" object is anything with `bars: [{ d, o, h, l, c, v }]`, oldest first.
- */
+/** Shared terminal adapter for the source-derived TA Toolkit engine. */
 
 export const DEFAULT_CFG = Object.freeze({
   hi: 3,     // HCI at or above → "too high"
@@ -93,91 +84,35 @@ export function cluster(pts, tol) {
 /* Toolkit indicators                                                  */
 /* ------------------------------------------------------------------ */
 
-/** Hill Conviction Index, −5 (too low) … +5 (too high). */
-export function computeHCI(bars) {
-  const c = bars.map((x) => x.c);
-  const R = rsi(c);
-  const st = c.map((v, i) => {
-    if (i < 20) return NaN;
-    let lo = Infinity, hi = -Infinity;
-    for (let j = i - 20; j <= i; j++) { if (bars[j].l < lo) lo = bars[j].l; if (bars[j].h > hi) hi = bars[j].h; }
-    return hi===lo?50:((v - lo)/(hi - lo))*100;
-  });
-  const z = c.map((v, i) => {
-    if (i < 49) return NaN;
-    let m = 0;
-    for (let j = i - 49; j <= i; j++) m += c[j];
-    m /= 50;
-    let sd = 0;
-    for (let j = i - 49; j <= i; j++) sd += (c[j] - m) ** 2;
-    sd = Math.sqrt(sd / 50) || 1;
-    return clamp(50 + (20 * (v - m)) / sd, 0, 100);
-  });
-  const raw = c.map((_, i) =>
-    Number.isNaN(R[i]) || Number.isNaN(st[i]) || Number.isNaN(z[i]) ? NaN : 0.45 * R[i] + 0.3 * st[i] + 0.25 * z[i]);
-  return ema(raw, 3).map((v) => (Number.isNaN(v) ? NaN : clamp((v - 50) / 8, -5, 5)));
+/** Compatibility exports all use the same Pine-derived engine. */
+export function computeHCI(bars, options={}) { return toolkitHCI(bars, options).hci; }
+export function computeHillZones(bars, _pv, cfg=DEFAULT_CFG) { return adaptZones(computeToolkit(bars, cfg.toolkit),bars.at(-1)?.c,cfg); }
+export function computeDivergence(bars, _pv, _hci, options={}) { return computeToolkit(bars,{...options,divergences:true}).divergences.at(-1)||null; }
+export function computeGoldenZone(bars, options={}) { return adaptGolden(computeToolkit(bars,{...options,topside:true,downside:true}),bars); }
+export function isLastBarClosed(bars,tf='D',now=Date.now(),market='crypto') {
+ const date=bars.at(-1)?.d;if(!date)return false;
+ const today=new Date(now).toISOString().slice(0,10);
+ if(market==='stocks'){
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',weekday:'short'}).formatToParts(new Date(now)).map(x=>[x.type,x.value]));
+  const sessionDate=parts.year+'-'+parts.month+'-'+parts.day,closed=date<sessionDate||(date===sessionDate&&Number(parts.hour)>=16);
+  if(tf==='D')return closed;
+  if(tf==='W'&&closed&&['Fri','Sat','Sun'].includes(parts.weekday))return true;
+  if(tf==='M'&&closed){const next=new Date(date+'T00:00:00Z');do{next.setUTCDate(next.getUTCDate()+1);}while([0,6].includes(next.getUTCDay()));if(next.toISOString().slice(0,7)>date.slice(0,7))return true;}
+ }
+ if(tf==='M')return date.slice(0,7)<today.slice(0,7);
+ if(tf==='W'){const d=new Date(today+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return date<d.toISOString().slice(0,10);}
+ return date<today;
 }
-
-/** Buyer (green) and seller (red) zones from clustered swing points. */
-export function computeHillZones(bars, pv, cfg) {
-  const n = bars.length, close = bars[n - 1].c, from = Math.max(0, n - 200);
-  const tol = cfg.tol / 100, prox = cfg.prox / 100;
-  const sellers = cluster(pv.hi.filter((p) => p.i >= from), tol)
-    .filter((z) => z.level >= close * (1 - prox)).sort((a, b) => a.level - b.level).slice(0, 3);
-  const buyers = cluster(pv.lo.filter((p) => p.i >= from), tol)
-    .filter((z) => z.level <= close * (1 + prox)).sort((a, b) => b.level - a.level).slice(0, 3);
-  const dS = sellers[0] ? Math.abs(sellers[0].level - close) / close : 1;
-  const dB = buyers[0] ? Math.abs(buyers[0].level - close) / close : 1;
-  let status = "neutral";
-  if (Math.min(dS, dB) <= prox) status = dS < dB ? "seller" : "buyer";
-  return { status, sellers, buyers, near: status === "seller" ? sellers[0] : status === "buyer" ? buyers[0] : null };
-}
-
-/** Bullish / bearish divergence between the last two swing points and the HCI. */
-export function computeDivergence(bars, pv, hci) {
-  const n = bars.length;
-  const lows = pv.lo.filter((p) => p.i >= n - 90), highs = pv.hi.filter((p) => p.i >= n - 90);
-  const check = (arr, type) => {
-    if (arr.length < 2) return null;
-    const a = arr[arr.length - 2], b = arr[arr.length - 1];
-    if (b.i - a.i < 5 || n - 1 - b.i > 25 || Number.isNaN(hci[a.i]) || Number.isNaN(hci[b.i])) return null;
-    if (type === "bull" && b.p < a.p && hci[b.i] > hci[a.i] + 0.25 && hci[a.i] < -0.6)
-      return { type, a: { ...a, h: hci[a.i] }, b: { ...b, h: hci[b.i] } };
-    if (type === "bear" && b.p > a.p && hci[b.i] < hci[a.i] - 0.25 && hci[a.i] > 0.6)
-      return { type, a: { ...a, h: hci[a.i] }, b: { ...b, h: hci[b.i] } };
-    return null;
-  };
-  const bull = check(lows, "bull"), bear = check(highs, "bear");
-  return bull && bear ? (bull.b.i > bear.b.i ? bull : bear) : bull || bear;
-}
-
-/** 0.5–0.618 retracement of the dominant swing in the last 120 bars. */
-export function computeGoldenZone(bars) {
-  const n = bars.length, W = Math.min(120, n - 1), close = bars[n - 1].c;
-  let hiI = n - W, loI = n - W;
-  for (let i = n - W; i < n; i++) { if (bars[i].h > bars[hiI].h) hiI = i; if (bars[i].l < bars[loI].l) loI = i; }
-  const H = bars[hiI].h, L = bars[loI].l, rg = H - L, up = loI < hiI;
-  const lv = (f) => (up ? H - rg * f : L + rg * f);
-  const top = Math.max(lv(0.5), lv(0.618)), bot = Math.min(lv(0.5), lv(0.618));
-  return {
-    dir: up ? "bull" : "bear", top, bot, from: Math.min(hiI, loI), hiI, loI,
-    inZone: rg>0 && close >= bot * 0.997 && close <= top * 1.003,
-    fibs: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map((f) => ({ f, p: lv(f) })),
-  };
-}
-
-/** Run every indicator on a series and attach the results to it. */
-export function computeCore(o, cfg = DEFAULT_CFG) {
-  const b = o.bars, c = b.map((x) => x.c);
-  o.hci = computeHCI(b);
-  o.sma20 = sma(c, 20);
-  o.sma50 = sma(c, 50);
-  const pv = pivots(b);
-  o.zone = computeHillZones(b, pv, cfg);
-  o.div = computeDivergence(b, pv, o.hci);
-  o.golden = computeGoldenZone(b);
-  o.patterns = detectPatterns(b);
-  return o;
+function adaptZones(t,price,cfg){const map=z=>({...z,level:(z.low+z.high)/2,last:z.created}),active=t.zones.filter(z=>!z.invalid),buyers=active.filter(z=>z.side==='buyer').map(map).sort((a,b)=>Math.abs(a.level-price)-Math.abs(b.level-price)),sellers=active.filter(z=>z.side==='seller').map(map).sort((a,b)=>Math.abs(a.level-price)-Math.abs(b.level-price));
+ const near=active.map(map).filter(z=>Math.abs(z.level-price)/price<=(cfg.prox??1.5)/100).sort((a,b)=>Math.abs(a.level-price)-Math.abs(b.level-price))[0];return {buyers,sellers,status:near?.side||'neutral',near:near||null};}
+function adaptGolden(t,bars){const last=bars.at(-1)?.c,available=t.goldens||[],g=available.slice().sort((a,b)=>Math.min(Math.abs(last-a.low),Math.abs(last-a.high))-Math.min(Math.abs(last-b.low),Math.abs(last-b.high)))[0];
+ if(!g)return {dir:'neutral',top:last,bot:last,from:Math.max(0,bars.length-1),hiI:Math.max(0,bars.length-1),loI:Math.max(0,bars.length-1),inZone:false,fibs:[],available:false};
+ return {...g,available:true,dir:g.up?'bull':'bear',top:g.high,bot:g.low,hiI:g.up?g.endBar:g.from,loI:g.up?g.from:g.endBar,inZone:g.breakAt===null&&last>=g.low&&last<=g.high,fibs:[{f:.618,p:g.up?g.high:g.low},{f:.786,p:g.up?g.low:g.high}]};}
+export function computeCore(o,cfg=DEFAULT_CFG){
+ const b=o.bars,c=b.map(x=>x.c),options={...TOOLKIT_DEFAULTS,...cfg.toolkit,scale:5,lastBarClosed:o.lastBarClosed??isLastBarClosed(b,o.timeframe||'D',Date.now(),o.mk||(o.pair?'crypto':'stocks'))};
+ const t=computeToolkit(b,options);o.toolkit=t;o.hci=t.hci;o.sma20=sma(c,20);o.sma50=sma(c,50);o.zone=adaptZones(t,b.at(-1)?.c,cfg);
+ const latest=t.divergences.at(-1);o.div=latest&&b.length-1-latest.confirmed<=25?latest:null;
+ o.golden=adaptGolden(t,b);o.h=t.hci.at(-1);o.setup=setupOf(o,cfg);o.patterns=detectPatterns(b);return o;
 }
 
 /** 0–5 confluence score on each side. */
@@ -226,12 +161,12 @@ export function toWeekly(bars) {
 
 /** Screener signals — used by the server API and the browser filters. */
 export const SIGNALS = [
-  { id: "os", label: (c) => `HCI too low ≤ ${c.lo}`, test: (s, c) => s.h <= c.lo },
-  { id: "ob", label: (c) => `HCI too high ≥ +${c.hi}`, test: (s, c) => s.h >= c.hi },
+  { id: "os", label: (c) => `Price Meter too low ≤ ${c.lo}`, test: (s, c) => s.h <= c.lo },
+  { id: "ob", label: (c) => `Price Meter too high ≥ +${c.hi}`, test: (s, c) => s.h >= c.hi },
   { id: "bz", label: () => "Buyer zone", test: (s) => s.zone.status === "buyer" },
   { id: "sz", label: () => "Seller zone", test: (s) => s.zone.status === "seller" },
-  { id: "bd", label: () => "Bullish divergence", test: (s) => s.div?.type === "bull" },
-  { id: "brd", label: () => "Bearish divergence", test: (s) => s.div?.type === "bear" },
+  { id: "bd", label: () => "Bullish Momentum Signal", test: (s) => s.div?.type === "bull" },
+  { id: "brd", label: () => "Bearish Momentum Signal", test: (s) => s.div?.type === "bear" },
   { id: "gz", label: () => "Golden zone", test: (s) => s.golden.inZone },
   { id: "cb", label: () => "Bull confluence ≥ 3", test: (s) => s.setup.bull >= 3 },
   { id: "cs", label: () => "Bear confluence ≥ 3", test: (s) => s.setup.bear >= 3 },
