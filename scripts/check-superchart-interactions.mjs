@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:process.platform==='darwin'?{executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'}:{})});
+try{const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+await page.goto((process.env.BASE_URL||'http://localhost:3000')+'/login.html');await page.getByRole('button',{name:'Superadmin',exact:true}).click();await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.waitForURL('**/terminal');await page.locator('#nav-chart').click();await page.locator('[data-act=ch-super]').click();await page.waitForTimeout(150);
+const root=page.locator('#chCard');await root.locator('[data-sc-tool=trend]').click();let b=await root.locator('.sc-layer').boundingBox();await page.mouse.click(b.x+250,b.y+130);await page.mouse.click(b.x+450,b.y+220);
+let get=()=>page.evaluate(()=>{let k=Object.keys(localStorage).find(k=>k.startsWith('ta.drawings.v1:')&&k.endsWith(':D'));return JSON.parse(localStorage[k]);});const before=await get();assert.equal(before.length,1);
+// Move the first endpoint, then undo it.
+await page.mouse.move(b.x+250,b.y+130);await page.mouse.down();await page.mouse.move(b.x+280,b.y+150,{steps:6});await page.mouse.up();assert.notDeepEqual((await get())[0].points,before[0].points);await page.keyboard.press('Control+z');assert.deepEqual((await get())[0].points,before[0].points);
+// Wheel scroll pans, pinch zooms, both keep price/time anchors unchanged.
+await root.locator('[data-sc-tool=select]').click();const a=await page.evaluate(()=>JSON.stringify(Object.values(localStorage).filter(x=>x.includes('"type":"trend"'))));await page.mouse.move(b.x+300,b.y+200);await page.mouse.wheel(120,0);await page.keyboard.down('Control');await page.mouse.wheel(0,40);await page.keyboard.up('Control');assert.equal(await page.evaluate(()=>JSON.stringify(Object.values(localStorage).filter(x=>x.includes('"type":"trend"')))),a);
+await root.getByRole('button',{name:'Weekly',exact:true}).click();assert.equal(await root.getByRole('button',{name:'Weekly',exact:true}).getAttribute('aria-pressed'),'true');await root.locator('[data-sc-action=close]').click();assert.equal(await page.getByRole('button',{name:'Daily',exact:true}).getAttribute('aria-pressed'),'true');
+await page.reload();await page.waitForSelector('#chCv');assert.equal((await get()).length,1);await page.locator('[data-act=ch-super]').click();await page.waitForTimeout(100);assert.ok(await root.locator('.sc-layer').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)));await root.locator('[data-sc-action=close]').click();
+// Drawer entry returns to the original drawer and prior view.
+await page.locator('#nav-overview').click();await page.locator('#v-overview [data-act=drawer]').first().click();await page.locator('#drawer [data-act=drawer-super]').click();assert.equal(await page.locator('#chCard.sc-expanded').count(),1);await page.locator('#chCard [data-sc-action=close]').click();assert.equal(await page.locator('#drawer.open').count(),1);assert.equal(await page.locator('#v-overview').isVisible(),true);
+assert.deepEqual(errors,[]);console.log('PASS: endpoint edits, undo, wheel/pinch, unchanged anchors, timeframe restoration, persistence after reload, painted drawings and drawer return');
+}finally{await browser.close();}

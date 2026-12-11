@@ -7,6 +7,7 @@ import { bindChartGestures } from "/js/chart-gestures.js";
    Two markets: stocks (/api/bootstrap) and crypto (/api/crypto/bootstrap); live updates over /ws.
    Indicator maths lives in /shared/indicators.js, the same file the server uses.
    ===================================================================== */
+import {mountSuperchart} from "/js/superchart.js";
 import { mountToolkit } from "/js/toolkit.js";
 import { computeStock as engineStock, computeCore, toWeekly, isLastBarClosed } from "/shared/indicators.js";
 
@@ -106,7 +107,7 @@ function renderMacroFeed(){if(macroMarket===MK)return;macroMarket=MK;
 
 function setMarket(mk){MK=mk;S.mk=mk;const m=MARKETS[mk];ASSETS=m.items;BY=m.by;SECTORS=m.sectors;THEMES=m.themes;STATUS=m.status;renderMacroFeed()}
 setMarket(MARKETS[store.get("market","stocks")]?store.get("market","stocks"):Object.keys(MARKETS)[0]);
-const toolkit=mountToolkit({root:$("v-toolkit"),getAssets:()=>ASSETS,getMarket:()=>MK,store,onSettingsChange:cfg=>{CFG.toolkit=cfg;recomputeAll();refresh();},onChart:tk=>openChart(tk)});
+const toolkit=mountToolkit({root:$("v-toolkit"),drawingScope:SESSION.id,getAssets:()=>ASSETS,getMarket:()=>MK,store,onSettingsChange:cfg=>{CFG.toolkit=cfg;recomputeAll();refresh();},onChart:tk=>openChart(tk)});
 const recomputeAll=()=>Object.values(MARKETS).forEach(m=>m.items.forEach(calc));
 
 /* ---------- signals, presets, alerts ---------- */
@@ -404,7 +405,8 @@ function csv(){const rows=filtered();const head=["Ticker","Company","Sector","Pr
   return[head.join(","),...rows.map(s=>[s.tk,`"${s.name}"`,s.sector,fmtP(s.price).replace(/,/g,""),s.chg.toFixed(2),s.chgW.toFixed(2),s.capNow>0?s.capNow.toFixed(0):"",s.h.toFixed(2),s.zone.status,s.div?.type||"",s.golden.inZone?"yes":"",s.setup.bull,s.setup.bear].join(","))].join("\n")}
 
 /* ---------- chart ---------- */
-const chCv=$("chCv");let chInfo=null;
+const chCv=$("chCv");let chInfo=null,superchartReturn=null;
+const superchart=mountSuperchart({card:$("chCard"),canvas:chCv,key:()=>SESSION.id+':'+MK+':'+S.chart.tk+':'+S.chart.tf,geometry:()=>chInfo?.geometry,redraw:()=>{if(S.view==='chart'&&S.chart.v)drawMain();},captureView:()=>structuredClone(S.chart),restoreView:view=>{Object.assign(S.chart,view);enterChart();},onClose:()=>{const back=superchartReturn;superchartReturn=null;if(back){Object.assign(S.chart,back.chart);go(back.view);openDrawer(back.drawer);}}});
 function chartSrc(){const s=BY[S.chart.tk];return S.chart.tf==="W"?weekly(s):s}
 const RANGES={D:[["3M",63],["6M",126],["1Y",252],["2Y",504]],W:[["6M",26],["1Y",52],["2Y",104]]};
 function resetView(cnt){const src=chartSrc(),n=src.bars.length;cnt=cnt||(S.chart.tf==="W"?52:126);S.chart.v={count:Math.min(cnt,n),end:n+3}}
@@ -423,7 +425,7 @@ function drawMain(){const C=S.chart,src=chartSrc();
   chInfo=drawChart(chCv,src,{start:C.v.end-C.v.count,end:C.v.end,ov:C.ov,type:C.type,hover:C.hover,noGap:MK==="stocks"&&stockNoGap&&C.type==="candle"});
   const i=chInfo?.idx??src.bars.length-1,b=MK==="stocks"&&stockNoGap&&C.type==="candle"?noGapCandle(src.bars,i):src.bars[i],h=src.hci[i],d=src.dates[i];
   $("chRead").innerHTML=`<span><b>${d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</b></span><span>O <b>${fmtP(b.o)}</b></span><span>H <b>${fmtP(b.h)}</b></span><span>L <b>${fmtP(b.l)}</b></span><span>C <b>${fmtP(b.c)}</b></span>
-    <span>Chg <b class="${pc(b.c-b.o)}">${fmtPct((b.c/(src.bars[i-1]||b).c-1)*100)}</b></span><span>Price Meter <b style="color:${isNaN(h)?"":hciHue(h)}">${fmtH(h)}</b></span>${C.ov.sma50?`<span>SMA50 <b>${isNaN(src.sma50[i])?"—":fmtP(src.sma50[i])}</b></span>`:""}`}
+    <span>Chg <b class="${pc(b.c-b.o)}">${fmtPct((b.c/(src.bars[i-1]||b).c-1)*100)}</b></span><span>Price Meter <b style="color:${isNaN(h)?"":hciHue(h)}">${fmtH(h)}</b></span>${C.ov.sma50?`<span>SMA50 <b>${isNaN(src.sma50[i])?"—":fmtP(src.sma50[i])}</b></span>`:""}`;superchart.paint();}
 function patternCards(src){return `<div class="card"><div class="ct">Pattern recognition</div>${src.patterns?.length?src.patterns.map(p=>`<div class="pattern-reading"><div class="row"><b>${esc(p.name)}</b><span class="pill ${p.direction==='bull'?'buy':'sell'}">${p.status==='pending-close'?'Awaiting close':p.status==='confirmed'?'Price-confirmed':p.status}</span></div><dl class="kv"><dt>Breakout ${p.direction==='bull'?'above':'below'}</dt><dd>${fmtP(p.breakout)}</dd><dt>Invalidation zone</dt><dd>${fmtP(p.invalidation.low)}–${fmtP(p.invalidation.high)}</dd></dl></div>`).join(''):'<p class="mut">No qualifying pattern in the recent candles.</p>'}<p class="pattern-note">Rule-based candidates. Breakouts require a completed candle; the latest candle cannot confirm one. Invalidation is a price zone, not a guaranteed stop.</p></div>`}
 function renderChartSide(){const s=BY[S.chart.tk],src=chartSrc(),z=src.zone,g=src.golden,h=src.hci[src.hci.length-1],last=src.bars[src.bars.length-1].c,wl=activeList();
   const dist=l=>fmtPct((l/last-1)*100);
@@ -510,7 +512,7 @@ function drawChart(cv,src,o){
     const hy=o.hover.y;if(hy>top&&hy<pB){g.beginPath();g.moveTo(pL,hy);g.lineTo(W-pR,hy);g.stroke();g.setLineDash([]);const v=hi-(hy-top)/(pB-top)*(hi-lo);g.fillStyle=HEX.card3;roundRect(g,W-pR+3,hy-10,pR-6,20,4);g.fill();g.fillStyle=HEX.text;g.textAlign="left";g.fillText(fmtP(v),W-pR+8,hy)}
     g.setLineDash([]);const ds=src.dates[idx].toLocaleDateString(undefined,{month:"short",day:"numeric",year:"2-digit"}),tw=g.measureText(ds).width+16;g.fillStyle=HEX.card3;roundRect(g,x-tw/2,H-axH+3,tw,20,4);g.fill();g.fillStyle=HEX.text;g.textAlign="center";g.fillText(ds,x,H-axH+13);
     g.fillStyle=HEX.text;g.beginPath();g.arc(x,YH(src.hci[idx]),3.5,0,7);g.fill()}
-  return{idx,bw,pL,pR}}
+  return{idx,bw,pL,pR,geometry:{bars:src.bars,left:pL,right:W-pR,top,bottom:pB,x:X,y:Y,indexAt:x=>(x-pL)/bw+start-.5,priceAt:y=>hi-(y-top)/(pB-top)*(hi-lo)}}}
 function roundRect(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
 // chart interaction
 let drag=null;
@@ -540,7 +542,7 @@ function renderDrawer(){const s=BY[S.drawer];if(!s)return;const z=s.zone,g=s.gol
       <button class="iconbtn" data-act="home" aria-label="Home dashboard" title="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 11 9-8 9 8M5 10v10h14V10M10 20v-7h4v7"/></svg></button>
       <button class="iconbtn" data-act="close-drawer" aria-label="Close">✕</button></div>
     <div class="db">
-      <div class="row"><button class="btn gold" data-act="chart" data-tk="${s.tk}">Open full chart + toolkit</button><button class="btn" data-act="watch" data-tk="${s.tk}">${inW?"★ Watching":"☆ Watch"}</button><button class="btn" data-act="alert" data-tk="${s.tk}">Set alert</button><button class="btn" data-act="cmp" data-tk="${s.tk}">${S.cmp.has(s.tk)?"✓ Comparing":"+ Compare"}</button></div>
+      <div class="row"><button class="btn gold" data-act="chart" data-tk="${s.tk}">Open full chart + toolkit</button><button class="btn" data-act="drawer-super" data-tk="${s.tk}">Superchart ↗</button><button class="btn" data-act="watch" data-tk="${s.tk}">${inW?"★ Watching":"☆ Watch"}</button><button class="btn" data-act="alert" data-tk="${s.tk}">Set alert</button><button class="btn" data-act="cmp" data-tk="${s.tk}">${S.cmp.has(s.tk)?"✓ Comparing":"+ Compare"}</button></div>
       <canvas id="dCv" aria-label="${s.tk} chart with toolkit overlays"></canvas>
       <div class="perf">${[["1D",s.chg],["1W",s.chgW],["1M",s.chgM],["3M",s.chg3M]].map(([l,v])=>`<div><span>${l}</span><b class="mono ${pc(v)}">${fmtPct(v)}</b></div>`).join("")}</div>
       <div class="card" style="padding:14px"><div class="ct">Price Meter</div><div class="row" style="justify-content:space-between"><span class="big" style="font-size:38px;color:${hciHue(s.h)}">${fmtH(s.h)}</span><span class="pill" style="color:${hciHue(s.h)};border-color:currentColor"><i></i>${hciWord(s.h)}</span></div>
@@ -908,6 +910,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
     case"dv-sort":{const k=el.dataset.k;if(S.dv.sort===k)S.dv.dir*=-1;else{S.dv.sort=k;S.dv.dir=k==="tk"?1:-1}renderDeriv();break}
     case"wh-kind":S.wh.kind=el.dataset.v;renderWhales();break;
     case"close-drawer":closeDrawer();break;
+    case"drawer-super":{const back={view:S.view,drawer:S.drawer,chart:structuredClone(S.chart)};openChart(el.dataset.tk);superchartReturn=back;superchart.open();break;}
     case"chart":closeModalsOnly();openChart(tk);break;
     case"watch":e.stopPropagation();toggleWatch(tk);break;
     case"cmp":e.stopPropagation();toggleCmp(tk);break;
@@ -940,6 +943,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
     case"ch-ov":{const key=el.dataset.v,on=!S.chart.ov[key],keys={zones:["zones"],heat:["heat"],div:["divergences"],golden:["topside","downside"]}[key];S.chart.ov[key]=on;if(keys){for(const k of keys)CFG.toolkit[k]=on;store.set("toolkit",CFG.toolkit);recomputeAll();}enterChart();break;}
     case"ch-reset":resetView();enterChart();break;
     case"ch-prev":stepTicker(-1);break;case"ch-next":stepTicker(1);break;
+    case"ch-super":superchart.open();break;
     case"ch-full":{const c=$("chCard");(document.fullscreenElement?document.exitFullscreen():c.requestFullscreen?.())?.catch?.(()=>{});setTimeout(drawMain,200);break}
     case"wl-pick":S.listId=+el.dataset.id;saveLists();enterWatch();break;
     case"wl-del":{if(!activeList())break;if(Date.now()-delArm>3000){delArm=Date.now();el.textContent="Click again to delete";setTimeout(()=>{if($("wlDel"))$("wlDel").textContent="Delete list"},3000);break}
@@ -957,7 +961,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
 function closeModalsOnly(){["pal","setModal","keyModal","cmpModal"].forEach(id=>$(id).hidden=true);if(!S.drawer)$("scrim").hidden=true}
 $("scrim").addEventListener("click",closeAll);
 document.addEventListener("click",e=>{if(!$("bell").hidden&&!e.target.closest("#bell")&&!e.target.closest("[data-act=bell]"))$("bell").hidden=true});
-document.addEventListener("keydown",e=>{const typing=/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName||"");
+document.addEventListener("keydown",e=>{if(document.body.classList.contains("sc-open")){if(e.key==="Escape"&&!$("pal").hidden)closeModalsOnly();return;}const typing=/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName||"");
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();openPalette();return}
   if(e.key==="Escape"){closeAll();return}
   if(typing||e.metaKey||e.ctrlKey||e.altKey)return;

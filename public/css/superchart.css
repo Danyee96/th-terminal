@@ -1,0 +1,24 @@
+.sc-expanded{position:fixed!important;inset:10px!important;z-index:900!important;margin:0!important;width:auto!important;height:auto!important;max-width:none!important;border-radius:16px!important;background:#071821!important;display:flex!important;flex-direction:column!important;padding:0 0 30px 55px!important;overflow:hidden!important;box-shadow:0 0 0 20px #020a10ee,0 25px 100px #000b}
+.sc-expanded .canvasbox,.sc-expanded .tk-canvas-wrap{position:relative;flex:1!important;height:auto!important;min-height:140px!important;width:100%;overflow:hidden}
+.sc-expanded #chCv,.sc-expanded #tkCanvas{width:100%;height:100%;display:block}
+.sc-layer{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none}
+.sc-layer[hidden],.sc-tools[hidden],.sc-options[hidden],.sc-status[hidden]{display:none!important}
+.sc-options{display:flex;align-items:center;gap:8px;min-height:52px;padding:8px 12px;border-bottom:1px solid #20424d;background:#091e28;flex-shrink:0;flex-wrap:wrap}
+.sc-options b{font-size:14px;color:#e3f5fa;white-space:nowrap}.sc-tool-name{color:#8aa7b2;font-size:12px;margin-right:auto}
+.sc-options label{display:flex;align-items:center;gap:5px;font-size:11px;color:#8aa7b2}.sc-options input[type=color]{width:28px;height:26px;padding:2px;border:1px solid #31535f;background:transparent;border-radius:5px}
+.sc-options select{width:47px;padding:4px;background:#0b2632;color:#d6eef5;border:1px solid #31535f;border-radius:5px}
+.sc-options button,.sc-note-dialog button{border:1px solid #244754;border-radius:7px;padding:6px 9px;font-size:11px;background:#102b37;color:#d9f0f6;cursor:pointer;white-space:nowrap}
+.sc-options button:hover,.sc-tools button:hover{background:#123e49;color:#00e1cf}.sc-options button:disabled{opacity:.35;cursor:default}
+.sc-options .sc-close{margin-left:4px;font-size:24px;line-height:20px;padding:4px 10px;color:#fff;border-color:#427181}
+.sc-tools{position:absolute;left:0;top:0;bottom:30px;width:55px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px;overflow-y:auto;background:#06151e;border-right:1px solid #20424d;scrollbar-width:thin;z-index:5}
+.sc-tools button{flex-shrink:0;width:39px;height:36px;display:grid;place-items:center;border:1px solid transparent;border-radius:7px;background:transparent;color:#a7c3cc;font:22px system-ui;cursor:pointer}
+.sc-tools button[aria-pressed=true]{background:#073a43;color:#00e1cf;border-color:#076574}.sc-tools hr{width:28px;border:0;border-top:1px solid #28424d;margin:5px 0}
+.sc-status{position:absolute;bottom:0;left:0;right:0;height:30px;line-height:30px;padding:0 12px;background:#07141c;border-top:1px solid #23404b;color:#8faeb9;font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-expanded .tk-chart-summary,.sc-expanded .tk-vote-details,.sc-expanded .hint,.sc-expanded .tk-chart-hint{display:none}
+.sc-expanded .ch-bar,.sc-expanded .tk-toolbar{flex-shrink:0}.sc-expanded .ovl{padding:8px 12px}.sc-expanded .readout{padding:8px 12px}
+.sc-note-dialog{background:#0b212c;border:1px solid #2a5967;border-radius:14px;color:#e3f3f8;padding:24px;width:min(440px,90vw);z-index:1000}.sc-note-dialog::backdrop{background:#0009}.sc-note-dialog form{display:grid;gap:16px}.sc-note-dialog h3{margin:0}.sc-note-dialog label{display:grid;gap:8px}.sc-note-dialog textarea{width:100%;box-sizing:border-box;padding:10px;background:#06151d;color:#e3f3f8;border:1px solid #315562;border-radius:7px;resize:vertical}.sc-note-dialog footer{display:flex;justify-content:flex-end;gap:8px}
+.sc-tools button:focus-visible,.sc-options button:focus-visible{outline:2px solid #00dfce;outline-offset:2px}
+@media(max-width:700px){.sc-expanded{inset:0!important;border-radius:0!important;padding-left:44px!important}.sc-tools{width:44px;padding-left:2px;padding-right:2px}.sc-tools button{width:34px;height:34px}.sc-tool-name{display:none}.sc-options{gap:5px;padding:7px}.sc-options b{font-size:12px;margin-right:auto}.sc-options label{font-size:0}.sc-options button{font-size:10px;padding:5px}.sc-options .sc-close{order:-1;margin-left:0}.sc-expanded .ch-sym b{font-size:20px}.sc-status{font-size:10px}}
+.sc-expanded [data-act=ch-full],.sc-expanded [data-tool=fullscreen],.sc-expanded [data-act=ch-super],.sc-expanded [data-tool=superchart]{display:none}
+body.sc-open #scrim{z-index:950}body.sc-open #pal{z-index:1000}
+.sc-options select{font-size:12px}

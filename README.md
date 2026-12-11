@@ -286,3 +286,13 @@ The Binance BTCUSDT reference comparison found 3,334 of 3,403 daily candles exac
 ### Candle integrity
 
 Stock quote/trade updates update quotes only; daily chart OHLCV comes from the history provider. Sparse sampled prices cannot reconstruct the day's true open, extremes or volume. This favors accurate reported candles over a fabricated live stock candle; stock charts can lag until history refreshes, while quote cards continue updating. Older stock caches are refreshed before being considered fresh under `provider-history-v1`; real cache fallback remains marked stale on provider failure. Missing volume stays unavailable (`null` over JSON), rather than becoming a zero-volume observation. Crypto updates reject malformed OHLCV and stale ticker events; only official Binance klines mutate candles.
+
+### Superchart workspace
+
+Main stock/crypto charts and TA Toolkit have a **Superchart** button beside their timeframes. Ticker drawers also offer Superchart. It expands the existing chart with native drawing tools; **×** or Escape restores the prior view, timeframe, viewport, overlays and drawer context. Data feeds and toolkit calculations are unchanged.
+
+The left toolbar provides pan/crosshair and selection plus 18 drawing tools: trend line, ray, extended line, horizontal/vertical lines, arrow, parallel channel, Fibonacci retracement/extension/fan/time zones, rectangle, ellipse, brush, text, date/price measurement, and long/short position planners. Channels and Fib extensions use three points; other tools accept clicks or a drag. Position planners start with 2:1 reward/risk; their target and stop handles can be adjusted independently. These are drawing/planning tools, not broker orders. This is a native workspace, not TradingView's licensed Supercharts product or its complete tool catalog.
+
+Drawings are anchored to time and price, scoped to the signed-in user, market, symbol and timeframe, and saved in this browser. Main chart and Toolkit share annotations for matching contexts. Selection supports dragging objects or handles, colors/widths, OHLC snapping, lock/hide, undo/redo, deletion, and PNG export. Ordinary horizontal scrolling pans; pinch or zoom buttons zoom. Annotations do not sync between devices.
+
+Run `npm test` for anchor/position regressions alongside engine tests. With the app running locally, `npm run test:superchart` runs desktop/mobile browser checks using `playwright-core` and Chrome (macOS system Chrome by default; set `CHROME_PATH` elsewhere and optionally `BASE_URL`). The browser checks use the existing development Superadmin test-account selector and require it to be enabled.
