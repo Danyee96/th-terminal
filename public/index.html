@@ -140,11 +140,13 @@
               <div class="seg" id="chTf"></div>
               <div class="seg" id="chRange"></div>
               <div class="seg" id="chType"></div>
+              <button class="btn sm" id="chNoGap" data-act="ch-no-gap" aria-pressed="false" title="Join candle bodies using the previous close. Actual closes, indicators and alerts stay unchanged.">No-gap candles</button>
               <button class="btn sm" data-act="ch-reset">Reset</button>
               <button class="btn sm" data-act="ch-full" aria-label="Full screen">⤢</button>
             </div>
             <div class="ovl" id="chOv"></div>
             <button class="btn sm" data-act="toolkit-chart">TA Toolkit workspace ↗</button>
+            <p class="no-gap-note" id="chNoGapNote" hidden>No-gap view · Opens use the previous close; wicks expand to fit. Closing prices, indicators and alerts use real market data.</p>
             <div class="readout" id="chRead"></div>
             <div class="canvasbox"><canvas id="chCv"></canvas><div class="hint">Scroll sideways to pan · pinch to zoom · double-click to reset</div></div>
           </div>

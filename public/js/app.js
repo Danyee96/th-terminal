@@ -1,3 +1,4 @@
+import { noGapCandle, noGapCandles } from "/shared/candles.js";
 import { bindChartGestures } from "/js/chart-gestures.js";
 
 /* =====================================================================
@@ -35,6 +36,7 @@ function hciHue(h){const stops=[[-5,HEX.green],[-2.2,HEX.lime],[0,HEX.gold],[2.2
 const CFG0={hi:3,lo:-3,prox:1.5,tol:1.5,sound:false,density:"comfy"};
 const CFG={...CFG0,...store.get("cfg",{})};
 const mkScr=sel=>({group:"All",sig:new Set(),q:"",hmin:-5,hmax:5,cap:0,sort:"cap",dir:-1,sel,list:[]});
+let stockNoGap=store.get("stockNoGap",false);
 const mkChart=tk=>({tk,tf:"D",type:"candle",ov:{patterns:true,zones:true,golden:true,heat:true,div:true,fib:false,sma20:false,sma50:true},v:null,hover:null});
 function migrateLists(ls){ls=ls||[{id:1,name:"Core watchlist",tks:["NVDA","AAPL","MSFT","TSLA","JPM","XOM"]},{id:2,name:"AI leaders",tks:["NVDA","AVGO","AMD","PLTR","META","GOOGL"]}];
   ls.forEach(l=>l.mk||="stocks");
@@ -397,9 +399,10 @@ const chCv=$("chCv");let chInfo=null;
 function chartSrc(){const s=BY[S.chart.tk];return S.chart.tf==="W"?weekly(s):s}
 const RANGES={D:[["3M",63],["6M",126],["1Y",252],["2Y",504]],W:[["6M",26],["1Y",52],["2Y",104]]};
 function resetView(cnt){const src=chartSrc(),n=src.bars.length;cnt=cnt||(S.chart.tf==="W"?52:126);S.chart.v={count:Math.min(cnt,n),end:n+3}}
-function enterChart(){const C=S.chart;if(!BY[C.tk])C.tk=ASSETS[0].tk;if(!C.v)resetView();
+function enterChart(){stockNoGap=store.get("stockNoGap",false);const C=S.chart;if(!BY[C.tk])C.tk=ASSETS[0].tk;if(!C.v)resetView();
   $("chTf").innerHTML=[["D","Daily"],["W","Weekly"]].map(([k,l])=>`<button data-act="ch-tf" data-v="${k}" aria-pressed="${C.tf===k}">${l}</button>`).join("");
   $("chRange").innerHTML=(C.tf==="D"&&MK==="crypto"?[["3M",90],["6M",180],["1Y",365],["2Y",730]]:RANGES[C.tf]).map(([l,n])=>`<button data-act="ch-range" data-v="${n}" aria-pressed="${Math.round(C.v.count)===n}">${l}</button>`).join("");
+  $("chNoGap").hidden=MK!=="stocks";$("chNoGap").setAttribute("aria-pressed",stockNoGap);$("chNoGapNote").hidden=MK!=="stocks"||!stockNoGap||C.type!=="candle";
   $("chType").innerHTML=[["candle","Candles"],["line","Line"]].map(([k,l])=>`<button data-act="ch-type" data-v="${k}" aria-pressed="${C.type===k}">${l}</button>`).join("");
   const OV=[["patterns","Patterns",HEX.gold],["zones","Liquidity Zones",HEX.green],["golden","Golden Zone",HEX.gold],["heat","Price Meter Heat Map",HEX.orange],["div","Momentum Signal",HEX.red],["fib","Fib levels",HEX.gold2],["sma20","SMA 20","#7aa7ff"],["sma50","SMA 50","#b58cff"]];
   $("chOv").innerHTML=OV.map(([k,l,c])=>`<button class="chip" style="--c:${c}" data-act="ch-ov" data-v="${k}" aria-pressed="${C.ov[k]}"><i></i>${l}</button>`).join("");
@@ -408,8 +411,8 @@ function refreshChart(){const s=BY[S.chart.tk];
   $("chTk").textContent=s.tk;$("chName").textContent=s.name;$("chPx").innerHTML=`${fmtP(s.price)} <span class="${pc(s.chg)}">${fmtPct(s.chg)}</span>`;
   drawMain();renderChartSide()}
 function drawMain(){const C=S.chart,src=chartSrc();
-  chInfo=drawChart(chCv,src,{start:C.v.end-C.v.count,end:C.v.end,ov:C.ov,type:C.type,hover:C.hover});
-  const i=chInfo?.idx??src.bars.length-1,b=src.bars[i],h=src.hci[i],d=src.dates[i];
+  chInfo=drawChart(chCv,src,{start:C.v.end-C.v.count,end:C.v.end,ov:C.ov,type:C.type,hover:C.hover,noGap:MK==="stocks"&&stockNoGap&&C.type==="candle"});
+  const i=chInfo?.idx??src.bars.length-1,b=MK==="stocks"&&stockNoGap&&C.type==="candle"?noGapCandle(src.bars,i):src.bars[i],h=src.hci[i],d=src.dates[i];
   $("chRead").innerHTML=`<span><b>${d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</b></span><span>O <b>${fmtP(b.o)}</b></span><span>H <b>${fmtP(b.h)}</b></span><span>L <b>${fmtP(b.l)}</b></span><span>C <b>${fmtP(b.c)}</b></span>
     <span>Chg <b class="${pc(b.c-b.o)}">${fmtPct((b.c/(src.bars[i-1]||b).c-1)*100)}</b></span><span>Price Meter <b style="color:${isNaN(h)?"":hciHue(h)}">${fmtH(h)}</b></span>${C.ov.sma50?`<span>SMA50 <b>${isNaN(src.sma50[i])?"—":fmtP(src.sma50[i])}</b></span>`:""}`}
 function patternCards(src){return `<div class="card"><div class="ct">Pattern recognition</div>${src.patterns?.length?src.patterns.map(p=>`<div class="pattern-reading"><div class="row"><b>${esc(p.name)}</b><span class="pill ${p.direction==='bull'?'buy':'sell'}">${p.status==='pending-close'?'Awaiting close':p.status==='confirmed'?'Price-confirmed':p.status}</span></div><dl class="kv"><dt>Breakout ${p.direction==='bull'?'above':'below'}</dt><dd>${fmtP(p.breakout)}</dd><dt>Invalidation zone</dt><dd>${fmtP(p.invalidation.low)}–${fmtP(p.invalidation.high)}</dd></dl></div>`).join(''):'<p class="mut">No qualifying pattern in the recent candles.</p>'}<p class="pattern-note">Rule-based candidates. Breakouts require a completed candle; the latest candle cannot confirm one. Invalidation is a price zone, not a guaranteed stop.</p></div>`}
@@ -440,7 +443,7 @@ function drawChart(cv,src,o){
   const dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(!W||!H)return null;
   if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
   const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
-  const b=src.bars,n=b.length,start=o.start,end=o.end,cnt=end-start,K=!!o.compact,ov=o.ov;
+  const b=o.noGap?noGapCandles(src.bars):src.bars,n=b.length,start=o.start,end=o.end,cnt=end-start,K=!!o.compact,ov=o.ov;
   const pL=K?2:10,pR=K?2:76,axH=K?2:26,top=K?8:16,gap=K?6:16,hH=Math.round(H*(K?.27:.25));
   const pB=H-axH-hH-gap,hT=pB+gap,hB=H-axH,PW=W-pL-pR,bw=PW/cnt,X=i=>pL+(i-start+.5)*bw;
   const i0=Math.max(0,Math.floor(start)),i1=Math.min(n-1,Math.ceil(end)-1);if(i1<i0)return null;
@@ -930,6 +933,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
     case"toolkit-chart":go("toolkit");toolkit.select(S.chart.tk);break;
     case"ch-tf":S.chart.tf=el.dataset.v;resetView();enterChart();break;
     case"ch-range":{const v=S.chart.v,n=chartSrc().bars.length;v.count=+el.dataset.v;v.end=n+3;clampView();enterChart();break}
+    case"ch-no-gap":stockNoGap=!stockNoGap;store.set("stockNoGap",stockNoGap);enterChart();break;
     case"ch-type":S.chart.type=el.dataset.v;enterChart();break;
     case"ch-ov":S.chart.ov[el.dataset.v]=!S.chart.ov[el.dataset.v];enterChart();break;
     case"ch-reset":resetView();enterChart();break;
