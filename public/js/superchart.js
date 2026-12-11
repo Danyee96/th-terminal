@@ -14,7 +14,7 @@ export function normalizePosition(d){if(!['long','short'].includes(d.type)||d.po
 let active=null;
 /** Price/time anchored drawing layer, shared by main charts and Toolkit. */
 export function mountSuperchart({card,canvas,key,geometry,redraw,captureView,restoreView,onOpen=()=>{},onClose=()=>{}}){
- if(!document.querySelector('link[data-superchart]')){const css=document.createElement('link');css.rel='stylesheet';css.href='/css/superchart.css';css.dataset.superchart='';document.head.append(css);}
+ if(!document.querySelector('link[data-superchart]')){const css=document.createElement('link');css.rel='stylesheet';css.href=new URL('../css/superchart.css',import.meta.url).pathname;css.dataset.superchart='';document.head.append(css);}
  const host=canvas.parentElement,layer=document.createElement('canvas');layer.className='sc-layer';layer.setAttribute('aria-label','Superchart drawing canvas');layer.tabIndex=0;layer.hidden=true;host.append(layer);
  let opened=false,tool='cursor',drawings=[],loadedKey=null,selected=null,draft=null,preview=null,move=null,down=null,hits=[],past=[],future=[],hidden=false,locked=false,magnet=false,stroke='#00d6c4',width=2,oldOverflow='',oldScroll=0,previousFocus=null,savedView=null;
  const toolbar=document.createElement('aside');toolbar.className='sc-tools';toolbar.hidden=true;toolbar.setAttribute('aria-label','Chart drawing tools');

@@ -10,7 +10,7 @@
     "dev": "node --watch src/server.js",
     "clear-cache": "node -e \"import('node:fs').then(f=>f.rmSync('data/cache',{recursive:true,force:true}))\"",
     "test": "node --test tests/*.test.js",
-    "test:superchart": "node scripts/check-superchart.mjs && node scripts/check-superchart-interactions.mjs"
+    "test:superchart": "node scripts/check-superchart.mjs && node scripts/check-superchart-interactions.mjs && node scripts/check-superchart-cache.mjs"
   },
   "engines": {
     "node": ">=18.17"

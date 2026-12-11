@@ -1,4 +1,5 @@
 import http from "node:http";
+import {createAssetBundle} from "./lib/assets.js";
 import path from "node:path";
 import express from "express";
 import compression from "compression";
@@ -25,6 +26,7 @@ const crypto = config.crypto ? new CryptoMarket({ config, log }) : null;
 
 /* ------------------------------- HTTP ------------------------------- */
 const app = express();
+const assets=createAssetBundle(config.root);
 if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
 // cache static files in production only, so edits show up immediately while developing
 const maxAge = process.env.NODE_ENV === "production" ? "5m" : 0;
@@ -37,9 +39,11 @@ app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); nex
 app.use("/api/crypto", auth.market("crypto"), cryptoRouter(crypto));
 app.use("/api", auth.market("stocks"), apiRouter(market));
 app.get("/", (_req, res) => res.redirect("/login.html"));
-app.get("/terminal", (req, res) => auth.active(auth.userFor(req)) ? res.sendFile(path.join(config.root, "public/index.html")) : res.redirect("/login.html"));
+app.get("/terminal", (req, res) => auth.active(auth.userFor(req)) ? res.set("Cache-Control","no-store").type("html").send(assets.html) : res.redirect("/login.html"));
 app.get("/index.html", (_req, res) => res.redirect("/login.html"));
 app.get("/admin.html", (req, res, next) => auth.userFor(req)?.role === "superadmin" && auth.active(auth.userFor(req)) ? next() : res.redirect("/login.html"));
+app.use(assets.prefix+"/shared",express.static(path.join(config.root,"src/shared"),{maxAge:"1y",immutable:true}));
+app.use(assets.prefix,express.static(path.join(config.root,"public"),{maxAge:"1y",immutable:true}));
 app.use("/shared", express.static(path.join(config.root, "src/shared"), { maxAge }));
 app.use(express.static(path.join(config.root, "public"), { maxAge }));
 app.use((err, _req, res, _next) => {
