@@ -1,0 +1,837 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © fluxchart
+
+//@version=6
+indicator("TA Toolkit", overlay = true, max_boxes_count = 500, max_labels_count = 500, max_lines_count = 100, max_bars_back = 500)
+
+//#region CONSTANTS
+BUYER_COLOR  = #089981
+SELLER_COLOR = #f23645
+BREAK_BLUE   = color.blue
+GRAY         = color.gray
+
+HCI_GREEN = #21c55d
+HCI_RED   = #ef4444
+HCI_MID   = #d9c14a
+HCI_DARK  = #0c0e15
+
+MAX_ZONES = 100
+MAX_CANDS = 80
+MAX_DBG   = 100
+// MAX_DIST  = 15.0
+FIB_CD    = 100
+RETEST_CD = 3
+
+HCI_SEGS     = 48
+HCI_OFFSET   = 25
+HCI_WIDTH    = 4
+HCI_LOOKBACK = 250
+
+// Debug signal kinds
+DBG_HVA = 1
+DBG_EQH = 2
+DBG_EQL = 3
+DBG_SH  = 4
+DBG_SL  = 5
+
+gHZ  = "Liquidity Zones"
+gHCI = "Price Meter"
+gHM  = "Price Meter Heat Map"
+gDIV = "Momentum Signal"
+gGZ  = "Golden Zone"
+gDbg = "Debug"
+
+MAX_DIVS = 40
+GZ_BREAK_EXT = 5
+GZ_MAX_HIST  = 10
+//#endregion
+
+//#region INPUTS
+hillzoneEnable = input.bool(true, "Enable", group = gHZ)
+pivotLen     = input.int(5, "Swing Length", minval = 2, maxval = 100, group = gHZ, tooltip = "Number of bars to the left & right of a candle required to confirm a swing high/low. Swings feed the support/resistance and liquidity signals. Higher values detect stronger, less frequent levels.", display = display.none)
+invMethod    = input.string("Close", "Invalidation Method", options = ["Close", "Wick"], group = gHZ, tooltip = "Close: a zone is only invalidated when a candle closes beyond it. Wick: any wick beyond the zone invalidates it.", display = display.none)
+showNearest  = input.bool(true, "Show Nearest", inline = "nearestHZ", group = gHZ, display = display.none)
+nearestCount = input.int(5, "", minval = 1, maxval = 20, inline = "nearestHZ", group = gHZ, active = showNearest, tooltip = "Only display the given number of nearest zones above and below the current price to keep the chart clean. All zones are still tracked in the background.", display = display.none)
+MAX_DIST     = input.float(15.0, "Max Zone Distance in ATR", group = gHZ, display = display.none, tooltip = "Maximum distance from current price, measured in ATRs, that a Liquidity Zone can remain active. Zones farther away are removed to reduce clutter and keep only relevant nearby levels tracked.")
+maxMergeBars = input.int(100, "Max Merge Distance in Bars", minval = 1, maxval = 5000, group = gHZ, tooltip = "Maximum number of bars after a zone is created or inverted that new overlapping signals can merge into it. Older zones remain active, but new signals create or pair separately instead of expanding them.", display = display.none)
+inverseZones = input.bool(true, "Inverse Invalidated Zones", group = gHZ, tooltip = "When a zone is invalidated, keep it on the chart acting as the opposite side (a broken Seller Zone becomes a Buyer Zone and vice-versa) instead of removing it.", display = display.none)
+showInvalidated = input.bool(false, "Show Invalidated Zones", group = gHZ, tooltip = "Keep broken zones visible after invalidation instead of deleting them. Invalidated zones are historical only: they no longer merge, retest, or invert again.", display = display.none)
+fibDiscovery = input.bool(true, "Fibonacci Price Discovery", group = gHZ, tooltip = "When price breaks into new highs with no past resistance above, project Seller Zones at the 1.272 / 1.618 / 2.618 Fibonacci extensions of the breakout leg.", display = display.none)
+
+hvaThresh = 1.5
+waitConf = false
+
+buyerColor   = input.color(color.new(BUYER_COLOR, 70), "Zone Colors", inline = "zoneColors", group = gHZ, display = display.none)
+sellerColor  = input.color(color.new(SELLER_COLOR, 70), "", inline = "zoneColors", group = gHZ, tooltip = "Buyer / Seller zone colors.", display = display.none)
+retestLabels = input.bool(false, "Retest Labels", inline = "zoneLbls", group = gHZ, display = display.none)
+breakLabels  = input.bool(false, "Break Labels", inline = "zoneLbls", group = gHZ, tooltip = "Retest: show an R label when price taps into a zone and gets rejected. Break: show a mini triangle on the candle that invalidates a zone.", display = display.none)
+
+showHCI   = input.bool(true, "Price Meter", group = gHCI, tooltip = "Vertical sentiment meter blending RSI, Stochastic RSI, MACD and Bollinger Bands into a configurable conviction reading. Positive values show overbought / sell conviction; negative values show oversold / buy conviction.", display = display.none)
+hciOffset = input.int(HCI_OFFSET, "Horizontal Offset (Bars)", minval = -500, maxval = 493, group = gHCI, active = showHCI, tooltip = "Horizontal position of the entire Price Meter relative to the latest candle, in bars. Lower values move it left; higher values move it right. Negative values place it left of the latest candle. Default: 25.", display = display.none)
+hciScale  = input.string("-5 to +5", "Scale", options = ["-5 to +5", "-1 to +1"], group = gHCI, tooltip = "Display scale for the Price Meter and alerts. The underlying signal still blends four -1 to +1 indicator votes, then rescales the displayed value.", display = display.none)
+hciSens   = input.string("Balanced", "Sensitivity", options = ["Low", "Balanced", "High"], group = gHCI, tooltip = "How quickly each indicator saturates its vote. High: readings reach the extremes sooner. Low: only strong multi-indicator stretches reach the extremes.", display = display.none)
+hciSmooth = input.int(3, "Smoothing", minval = 1, maxval = 10, group = gHCI, tooltip = "EMA smoothing applied to the blended reading to reduce flicker.", display = display.none)
+osColor   = input.color(HCI_GREEN, "Oversold", inline = "hciColors", group = gHCI, display = display.none)
+obColor   = input.color(HCI_RED, "Overbought", inline = "hciColors", group = gHCI, tooltip = "Gradient endpoint colors. Overbought (bearish conviction) fills the top of the meter, oversold (bullish conviction) the bottom.", display = display.none)
+
+hciMax = hciScale == "-1 to +1" ? 1.0 : 5.0
+
+showHeatmap = input.bool(true, "Price Meter Heat Map", group = gHM, tooltip = "Paint historical price action with a gradient ribbon showing the Price Meter reading at the time. Uses the same colors as the Price Meter. Near-neutral readings stay unpainted to keep the chart clean.", display = display.none)
+
+showDiv    = input.bool(false, "Enable", group = gDIV, tooltip = "Detect momentum signals by comparing a break of the last confirmed swing against the Price Meter reading recorded at that swing. A bullish momentum signal appears when price breaks below the swing low while Price Meter is higher than it was there. A bearish momentum signal appears when price breaks above the swing high while Price Meter is lower than it was there.", display = display.none)
+divMaxBars = input.int(120, "Max Pivot Distance in Bars", minval = 5, maxval = 1000, group = gDIV, tooltip = "Maximum number of bars allowed between the two swings being compared. Swings further apart than this are not paired into a momentum signal.", display = display.none)
+divTurn    = input.int(3, "Price Meter Turn Lookback", minval = 1, maxval = 50, group = gDIV, tooltip = "Number of bars used to check whether Price Meter has turned. A momentum signal can trigger either when Price Meter is above its reading at the swing, or when Price Meter is simply rising compared to this many bars ago.", display = display.none)
+divLines_  = input.bool(false, "Connecting Lines", group = gDIV, tooltip = "Draw a line between the two swing points that formed the momentum signal.", display = display.none)
+
+gzPivotLen  = input.int(15, "Swing Length", minval = 2, maxval = 200, group = gGZ, tooltip = "Number of bars required on each side of a candle to confirm the swing highs and lows used to measure the Golden Zone legs. This is separate from the Liquidity Zones swing length, so the retracement can be measured from larger structural moves.", display = display.none)
+gzTopOn     = input.bool(false, "Topside Golden Zone", inline = "gzTop", group = gGZ, display = display.none)
+gzTopColor  = input.color(color.new(color.orange, 80), "", inline = "gzTop", group = gGZ, display = display.none)
+gzTopBorder = input.color(color.orange, "", inline = "gzTop", group = gGZ, tooltip = "Plot the 0.618 to 0.786 retracement area of the most recent move down, measured from the swing high to the swing low. This area sits above the low and can act as resistance. The two pickers set its background and border colors.", display = display.none)
+gzDownOn     = input.bool(false, "Downside Golden Zone", inline = "gzDown", group = gGZ, display = display.none)
+gzDownColor  = input.color(color.new(color.yellow, 80), "", inline = "gzDown", group = gGZ, display = display.none)
+gzDownBorder = input.color(color.yellow, "", inline = "gzDown", group = gGZ, tooltip = "Plot the 0.618 to 0.786 retracement area of the most recent move up, measured from the swing low to the swing high. This area sits below the high and can act as support. The two pickers set its background and border colors.", display = display.none)
+gzShowPrev  = input.bool(false, "Show Historical Zones", inline = "gzPrev", group = gGZ, display = display.none)
+gzPrevCount = input.int(3, "", minval = 1, maxval = 10, inline = "gzPrev", group = gGZ, active = gzShowPrev, tooltip = "By default only the current Topside and Downside Golden Zones are shown, which keeps the chart clean and makes sure the zones on screen are the ones price is retracing into right now. Turn this on to also plot the given number of historical zones for context.", display = display.none)
+gzLogScale  = input.bool(true, "Log Scale", group = gGZ, tooltip = "Measure the retracement levels in logarithmic space instead of linear. Use this when the chart price scale is set to logarithmic, so the levels line up with what is drawn on screen. Falls back to linear if the leg contains a price at or below zero.", display = display.none)
+gzExtend    = input.int(20, "Extend in Bars", minval = 0, maxval = 500, group = gGZ, tooltip = "How many bars past the current candle the Golden Zone is drawn.", display = display.none)
+
+dbgZoneLabels = false
+dbgHvaMarks   = false
+dbgLiqMarks   = false
+dbgSwingMarks = false
+dbgNoMerge    = false
+dbgZoneSource = false
+//#endregion
+
+//#region TYPES
+type Zone
+    float top
+    float bottom
+    int   strength
+    int   startTime
+    int   confirmBar
+    int   side       // 1 = Seller (above price) | -1 = Buyer (below price)
+    bool  inverted
+    int   breakTime
+    bool  invalidated
+    int   invalidatedTime
+    string source
+    array<int> retestTimes
+
+type Cand
+    float  price
+    int    t
+    int    b
+    int    dir   // 1 = resistance-type (highs) | -1 = support-type (lows) | 0 = neutral (volume)
+    string src
+    string cat
+
+type Dbg
+    int    t
+    float  y
+    int    side
+    string txt
+    string tip
+
+type Sig
+    int    t
+    float  y
+    int    kind
+    string tip
+
+type SwingRef
+    float price
+    float hci
+    int   t
+    int   bar
+    bool  used
+
+type Pending
+    int   bar
+    int   t
+    float price
+    float close
+    int   pivT
+    float pivP
+    label lbl
+
+type Leg
+    float lo
+    float hi
+    int   startTime
+    int   endTime
+    int   endBar
+
+//#endregion
+
+//#region GLOBALS
+atr     = ta.atr(14)
+volSMA  = ta.sma(volume, 50)
+ph      = ta.pivothigh(high, pivotLen, pivotLen)
+pl      = ta.pivotlow(low, pivotLen, pivotLen)
+gzPh    = ta.pivothigh(high, gzPivotLen, gzPivotLen)
+gzPl    = ta.pivotlow(low, gzPivotLen, gzPivotLen)
+gzHiN    = ta.highest(high, gzPivotLen + 1)
+gzLoN    = ta.lowest(low, gzPivotLen + 1)
+gzHiBack = math.abs(ta.highestbars(high, gzPivotLen + 1))
+gzLoBack = math.abs(ta.lowestbars(low, gzPivotLen + 1))
+vph     = ta.pivothigh(volume, 3, 3)
+prevHH  = ta.highest(high, 200)[1]
+meterHi = ta.highest(high, HCI_LOOKBACK)
+meterLo = ta.lowest(low, HCI_LOOKBACK)
+
+var zones      = array.new<Zone>()
+var cands      = array.new<Cand>()
+var dbgMarks   = array.new<Dbg>()
+var sigMarks   = array.new<Sig>()
+var fibLevels  = array.from(1.272, 1.618, 2.618)
+var zoneBoxes  = array.new<box>()
+var zoneLabels = array.new<label>()
+var dbgLabels  = array.new<label>()
+var sigLabels  = array.new<label>()
+var hciBoxes   = array.new<box>()
+var hciLabels  = array.new<label>()
+var hciLines   = array.new<line>()
+var gzBoxes    = array.new<box>()
+var gzMarks    = array.new<label>()
+var gzUpHist   = array.new<Leg>()
+var gzDownHist = array.new<Leg>()
+
+var float lastSwingHigh = na
+var float lastSwingLow  = na
+var float fibAnchorLow  = na
+var int   fibAnchorT    = na
+var lastFibBar   = -100000
+var hciZoneState = 0
+//#endregion
+
+//#region FUNCTIONS
+del(arr) =>
+    for item in arr
+        item.delete()
+    arr.clear()
+
+// Clamps x to [-1, 1]
+cl(float x) =>
+    math.max(-1.0, math.min(1.0, x))
+
+fmtVote(float v) =>
+    (v >= 0 ? "+" : "") + str.tostring(v, "#.##")
+
+
+hciY(float v) =>
+    meterLo + (v + hciMax) / (2 * hciMax) * (meterHi - meterLo)
+
+
+gradeColor(float v) =>
+    v >= 0 ? color.from_gradient(v, 0, hciMax, HCI_MID, obColor) : color.from_gradient(v, -hciMax, 0, osColor, HCI_MID)
+
+zoneNear(float price) =>
+    bool found = false
+    for z in zones
+        if not z.invalidated and price >= z.bottom - atr * 0.5 and price <= z.top + atr * 0.5
+            found := true
+            break
+    found
+
+
+isNearest(int idx) =>
+    z    = zones.get(idx)
+    zMid = (z.top + z.bottom) / 2
+    above = zMid > close
+    dist  = math.abs(zMid - close)
+    int closer = 0
+    for j = 0 to zones.size() - 1
+        if j != idx
+            o    = zones.get(j)
+            oMid = (o.top + o.bottom) / 2
+            if (oMid > close) == above and math.abs(oMid - close) < dist
+                closer += 1
+    closer < nearestCount
+
+addSig(int t, float y, int kind, string tip) =>
+    sigMarks.push(Sig.new(t, y, kind, tip))
+    if sigMarks.size() > MAX_DBG
+        sigMarks.shift()
+
+gzLevel(float lo, float hi, float f, bool isUp) =>
+    float res = na
+    if gzLogScale and lo > 0 and hi > 0
+        span = math.log(hi) - math.log(lo)
+        res := isUp ? math.exp(math.log(hi) - span * f) : math.exp(math.log(lo) + span * f)
+    else
+        rng = hi - lo
+        res := isUp ? hi - rng * f : lo + rng * f
+    res
+
+drawGZ(Leg lg, bool isUp, color bg, color bd, int fallbackT) =>
+    rng = lg.hi - lg.lo
+    if rng > 0
+        lvl618 = gzLevel(lg.lo, lg.hi, 0.618, isUp)
+        lvl786 = gzLevel(lg.lo, lg.hi, 0.786, isUp)
+        lvl = lvl786
+        int brk = -1
+        for i = math.min(bar_index - lg.endBar, 500) to 0
+            broke = isUp ? close[i] < lvl : close[i] > lvl
+            if broke
+                brk := i
+                break
+        int rightT = fallbackT
+        if brk >= 0
+            rightT := brk >= GZ_BREAK_EXT ? time[brk - GZ_BREAK_EXT] : time(timeframe.period, brk - GZ_BREAK_EXT)
+        boxTop = isUp ? lvl618 : lvl786
+        boxBot = isUp ? lvl786 : lvl618
+        gzBoxes.push(box.new(lg.startTime, boxTop, rightT, boxBot, xloc = xloc.bar_time,
+             border_color = bd, border_width = 1, bgcolor = bg))
+        gzMarks.push(label.new(lg.startTime, isUp ? lg.lo : lg.hi, "", xloc = xloc.bar_time, style = label.style_circle, color = bd, size = size.tiny))
+        gzMarks.push(label.new(lg.endTime, isUp ? lg.hi : lg.lo, "", xloc = xloc.bar_time, style = label.style_circle, color = bd, size = size.tiny))
+
+
+addCandidate(float price, string src, string cat, int b, int dir) =>
+    tol  = atr * 0.5
+    pad  = atr * 0.1
+    maxH = atr * 0.8
+    bool handled = false
+    sigTop = price + pad
+    sigBottom = price - pad
+
+    if not dbgNoMerge and zones.size() > 0
+        for i = 0 to zones.size() - 1
+            z = zones.get(i)
+            if not z.invalidated
+                overlaps = sigTop >= z.bottom and sigBottom <= z.top
+                withinMergeBars = bar_index - z.confirmBar <= maxMergeBars
+                nt = math.max(z.top, sigTop)
+                nb = math.min(z.bottom, sigBottom)
+                if overlaps and withinMergeBars and nt - nb <= maxH
+                    z.top    := nt
+                    z.bottom := nb
+                    z.strength := z.strength + 1
+                    handled    := true
+                    break
+
+    if not handled and not waitConf and cat == "S/R"
+        zt = price + pad
+        zb = price - pad
+        side = dir == 1 ? 1 : -1
+        zones.unshift(Zone.new(zt, zb, 1, time, bar_index, side, false, na, false, na, "S/R", array.new<int>()))
+        if zones.size() > MAX_ZONES
+            zones.pop()
+        if dbgZoneLabels
+            tip = "Why: confirmation mode is disabled\n" + src + " converted directly into a " + (side == 1 ? "Seller" : "Buyer") + " Liquidity Zone."
+            dbgMarks.push(Dbg.new(time, side == 1 ? zt : zb, side, "NEW " + (side == 1 ? "SELLER" : "BUYER") + " @ " + str.tostring(math.round_to_mintick(price)), tip))
+            if dbgMarks.size() > MAX_DBG
+                dbgMarks.shift()
+        alert(syminfo.ticker + " | New " + (side == 1 ? "Seller" : "Buyer") + " Liquidity Zone @ " + str.tostring(math.round_to_mintick(price)), alert.freq_once_per_bar)
+        handled := true
+
+    if not handled and waitConf and cands.size() > 0
+        for i = 0 to cands.size() - 1
+            cd = cands.get(i)
+            if math.abs(cd.price - price) <= tol and cd.cat != cat
+                zt = math.max(cd.price, price) + pad
+                zb = math.min(cd.price, price) - pad
+                if zt - zb > maxH
+                    zMid = (zt + zb) / 2
+                    zt  := zMid + maxH / 2
+                    zb  := zMid - maxH / 2
+                side = (zt + zb) / 2 > close ? 1 : -1
+                zones.unshift(Zone.new(zt, zb, 2, cd.t, bar_index, side, false, na, false, na, cd.cat + "+" + cat, array.new<int>()))
+                if zones.size() > MAX_ZONES
+                    zones.pop()
+                cands.remove(i)
+                if dbgZoneLabels
+                    tip = "Why: 2 signals stacked in the same band (0.5 ATR)\n1) " + cd.src + " @ " + str.tostring(math.round_to_mintick(cd.price)) + " (" + str.tostring(bar_index - cd.b) + " bars back)\n2) " + src + " @ " + str.tostring(math.round_to_mintick(price)) + " (" + str.tostring(bar_index - b) + " bars back)"
+                    dbgMarks.push(Dbg.new(time, side == 1 ? zt : zb, side, "NEW " + (side == 1 ? "SELLER" : "BUYER") + " @ " + str.tostring(math.round_to_mintick((zt + zb) / 2)), tip))
+                    if dbgMarks.size() > MAX_DBG
+                        dbgMarks.shift()
+                alert(syminfo.ticker + " | New " + (side == 1 ? "Seller" : "Buyer") + " Liquidity Zone @ " + str.tostring(math.round_to_mintick((zt + zb) / 2)), alert.freq_once_per_bar)
+                
+                handled := true
+                break
+
+
+//#endregion
+
+//#region CALCULATIONS
+if not na(ph)
+    
+    if not na(lastSwingHigh) and math.abs(ph - lastSwingHigh) <= atr * 0.25
+        addCandidate((ph + lastSwingHigh) / 2, "Equal Highs (liquidity)", "Liquidity", bar_index - pivotLen, 1)
+        if dbgLiqMarks
+            addSig(time[pivotLen], (ph + lastSwingHigh) / 2, DBG_EQH, "Equal highs: " + str.tostring(math.round_to_mintick(lastSwingHigh)) + " / " + str.tostring(math.round_to_mintick(ph)))
+    lastSwingHigh := ph
+    addCandidate(ph, "Swing High (S/R)", "S/R", bar_index - pivotLen, 1)
+    if dbgSwingMarks
+        addSig(time[pivotLen], ph, DBG_SH, "Swing high @ " + str.tostring(math.round_to_mintick(ph)))
+
+
+if not na(pl)
+    if not na(lastSwingLow) and math.abs(pl - lastSwingLow) <= atr * 0.25
+        addCandidate((pl + lastSwingLow) / 2, "Equal Lows (liquidity)", "Liquidity", bar_index - pivotLen, -1)
+        if dbgLiqMarks
+            addSig(time[pivotLen], (pl + lastSwingLow) / 2, DBG_EQL, "Equal lows: " + str.tostring(math.round_to_mintick(lastSwingLow)) + " / " + str.tostring(math.round_to_mintick(pl)))
+    lastSwingLow := pl
+    fibAnchorLow := pl
+    fibAnchorT   := time[pivotLen]
+    addCandidate(pl, "Swing Low (S/R)", "S/R", bar_index - pivotLen, -1)
+    if dbgSwingMarks
+        addSig(time[pivotLen], pl, DBG_SL, "Swing low @ " + str.tostring(math.round_to_mintick(pl)))
+
+
+if barstate.isconfirmed and not na(fibAnchorLow) and low < fibAnchorLow
+    fibAnchorLow := low
+    fibAnchorT   := time
+
+
+if not na(vph) and volume[3] > volSMA[3] * hvaThresh
+    addCandidate(hl2[3], "High-Volume Area", "Volume", bar_index - 3, 0)
+    if dbgHvaMarks
+        addSig(time[3], hl2[3], DBG_HVA, "Volume " + str.tostring(volume[3] / volSMA[3], "#.#") + "x the 50-bar average")
+
+
+if fibDiscovery and barstate.isconfirmed and not na(fibAnchorLow) and close > prevHH and bar_index - lastFibBar > FIB_CD
+    leg = prevHH - fibAnchorLow
+    if leg > 0
+        for f in fibLevels
+            lvl = fibAnchorLow + leg * f
+            if lvl > close + atr * 0.5 and not zoneNear(lvl)
+                zones.unshift(Zone.new(lvl + atr * 0.15, lvl - atr * 0.15, 1, time, bar_index, 1, false, na, false, na, "Fib " + str.tostring(f, "#.###"), array.new<int>()))
+                if zones.size() > MAX_ZONES
+                    zones.pop()
+                if dbgZoneLabels
+                    tip = "Why: price discovery\nClose broke the prior 200-bar high with no resistance above\n" + str.tostring(f, "#.###") + " fib extension of the breakout leg"
+                    dbgMarks.push(Dbg.new(time, lvl + atr * 0.15, 1, "NEW FIB SELLER @ " + str.tostring(math.round_to_mintick(lvl)), tip))
+                    if dbgMarks.size() > MAX_DBG
+                        dbgMarks.shift()
+        lastFibBar := bar_index
+        alert(syminfo.ticker + " | Price discovery - Fibonacci Seller Zones projected", alert.freq_once_per_bar)
+
+if barstate.isconfirmed and cands.size() > 0
+    for i = cands.size() - 1 to 0
+        cd = cands.get(i)
+        expired   = bar_index - cd.b > pivotLen * 2
+        violated  = (cd.dir == 1 and close > cd.price) or (cd.dir == -1 and close < cd.price)
+        if expired or violated
+            cands.remove(i)
+
+if barstate.isconfirmed and zones.size() > 0
+    srcUp   = invMethod == "Wick" ? high : close
+    srcDown = invMethod == "Wick" ? low  : close
+    for i = zones.size() - 1 to 0
+        z = zones.get(i)
+        if z.invalidated
+            if not showInvalidated or math.abs((z.top + z.bottom) / 2 - close) > atr * MAX_DIST
+                zones.remove(i)
+            continue
+        if math.abs((z.top + z.bottom) / 2 - close) > atr * MAX_DIST
+            zones.remove(i)
+            continue
+        isSeller = z.side == 1
+        broken   = (isSeller and srcUp > z.top) or (not isSeller and srcDown < z.bottom)
+        if broken and bar_index > z.confirmBar
+            alert(syminfo.ticker + " | " + (isSeller ? "Seller" : "Buyer") + " Liquidity Zone broken @ " + str.tostring(math.round_to_mintick(close)), alert.freq_once_per_bar)
+            if inverseZones and not z.inverted
+                z.breakTime := time
+                z.inverted  := true
+                z.side      := -z.side
+                z.confirmBar := bar_index
+            else if showInvalidated
+                if na(z.breakTime)
+                    z.breakTime := time
+                z.invalidated := true
+                z.invalidatedTime := time
+                z.confirmBar := bar_index
+            else
+                zones.remove(i)
+        else if bar_index > z.confirmBar
+            tappedSeller = isSeller and high >= z.bottom and close < z.bottom
+            tappedBuyer  = not isSeller and low <= z.top and close > z.top
+            if tappedSeller or tappedBuyer
+                last = z.retestTimes.size() > 0 ? z.retestTimes.get(0) : 0
+                if last != time
+                    z.retestTimes.unshift(time)
+                    alert(syminfo.ticker + " | " + (isSeller ? "Seller" : "Buyer") + " Liquidity Zone retested @ " + str.tostring(math.round_to_mintick(close)), alert.freq_once_per_bar)
+
+[rsiDiv, stDiv, bbDiv, mcMul] = switch hciSens
+    "Low"  => [25.0, 40.0, 0.50, 2.5]
+    "High" => [15.0, 25.0, 0.30, 1.5]
+    =>        [20.0, 30.0, 0.40, 2.0]
+
+rsiV   = ta.rsi(close, 14)
+stochK = ta.sma(ta.stoch(rsiV, rsiV, rsiV, 14), 3)
+[macdL, sigL, hist] = ta.macd(close, 12, 26, 9)
+bbBasis = ta.sma(close, 20)
+bbDev   = 2 * ta.stdev(close, 20)
+pctB    = bbDev > 0 ? (close - (bbBasis - bbDev)) / (2 * bbDev) : 0.5
+histSd  = ta.stdev(hist, 100)
+
+
+voteRSI   = cl((rsiV - 50) / rsiDiv)
+voteStoch = cl((stochK - 50) / stDiv)
+voteBB    = cl((pctB - 0.5) / bbDiv)
+voteMACD  = histSd > 0 ? cl(hist / (mcMul * histSd)) : 0.0
+
+hciRaw = voteRSI + voteStoch + voteBB + voteMACD
+hci    = ta.ema(hciRaw, hciSmooth)
+hciDisplay = hci / 4.0 * hciMax
+
+agreeCount() =>
+    s = math.sign(hciRaw)
+    int n = 0
+    if s != 0
+        if math.sign(voteRSI) == s and math.abs(voteRSI) >= 0.2
+            n += 1
+        if math.sign(voteStoch) == s and math.abs(voteStoch) >= 0.2
+            n += 1
+        if math.sign(voteMACD) == s and math.abs(voteMACD) >= 0.2
+            n += 1
+        if math.sign(voteBB) == s and math.abs(voteBB) >= 0.2
+            n += 1
+    n
+//#endregion
+
+//#region CALCULATIONS | DIVERGENCES
+var lowRef  = SwingRef.new(na, na, na, na, false)
+var highRef = SwingRef.new(na, na, na, na, false)
+
+var Pending pendBull = na
+var Pending pendBear = na
+
+var divLineArr  = array.new<line>()
+var divLabelArr = array.new<label>()
+
+divBull = color.new(BUYER_COLOR, 0)
+divBear = color.new(SELLER_COLOR, 0)
+
+makePending(SwingRef r, float px, bool bullish, string txt) =>
+    lbl = label.new(time, na, "MS", xloc = xloc.bar_time,
+         yloc      = bullish ? yloc.belowbar : yloc.abovebar,
+         style     = bullish ? label.style_label_up : label.style_label_down,
+         color     = color.new(bullish ? BUYER_COLOR : SELLER_COLOR, 65),
+         textcolor = color.new(color.white, 45), size = size.small, tooltip = txt)
+    Pending.new(bar_index, time, px, close, r.t, r.price, lbl)
+
+confirmPending(Pending p, bool bullish) =>
+    c = bullish ? divBull : divBear
+    label.set_color(p.lbl, c)
+    label.set_textcolor(p.lbl, color.white)
+    divLabelArr.push(p.lbl)
+    if divLabelArr.size() > MAX_DIVS
+        label.delete(divLabelArr.shift())
+    if divLines_
+        divLineArr.push(line.new(p.pivT, p.pivP, p.t, p.price, xloc = xloc.bar_time, color = c, width = 1))
+        if divLineArr.size() > MAX_DIVS
+            line.delete(divLineArr.shift())
+
+bullishMomentumSignal = false
+bearishMomentumSignal = false
+
+if barstate.isconfirmed and not na(pendBull) and bar_index > pendBull.bar
+    if close > pendBull.close
+        confirmPending(pendBull, true)
+        bullishMomentumSignal := true
+        alert(syminfo.ticker + " | Bullish momentum signal confirmed @ " + str.tostring(math.round_to_mintick(pendBull.price)), alert.freq_once_per_bar)
+    else
+        label.delete(pendBull.lbl)
+        lowRef.used := false
+    pendBull := na
+
+if barstate.isconfirmed and not na(pendBear) and bar_index > pendBear.bar
+    if close < pendBear.close
+        confirmPending(pendBear, false)
+        bearishMomentumSignal := true
+        alert(syminfo.ticker + " | Bearish momentum signal confirmed @ " + str.tostring(math.round_to_mintick(pendBear.price)), alert.freq_once_per_bar)
+    else
+        label.delete(pendBear.lbl)
+        highRef.used := false
+    pendBear := na
+
+if barstate.isconfirmed and not na(pl)
+    lowRef := SwingRef.new(pl, hciDisplay[pivotLen], time[pivotLen], bar_index - pivotLen, false)
+
+if barstate.isconfirmed and not na(ph)
+    highRef := SwingRef.new(ph, hciDisplay[pivotLen], time[pivotLen], bar_index - pivotLen, false)
+
+if showDiv and barstate.isconfirmed and na(pendBull) and not na(lowRef.price) and bar_index - lowRef.bar <= divMaxBars
+    if not lowRef.used and low < lowRef.price and (hciDisplay > lowRef.hci or hciDisplay > hciDisplay[divTurn])
+        lowRef.used := true
+        pendBull := makePending(lowRef, low, true, "Bullish momentum signal\nPrice is trading below the swing low while Price Meter is turning up")
+
+if showDiv and barstate.isconfirmed and na(pendBear) and not na(highRef.price) and bar_index - highRef.bar <= divMaxBars
+    if not highRef.used and high > highRef.price and (hciDisplay < highRef.hci or hciDisplay < hciDisplay[divTurn])
+        highRef.used := true
+        pendBear := makePending(highRef, high, false, "Bearish momentum signal\nPrice is trading above the swing high while Price Meter is turning down")
+//#endregion
+
+//#region CALCULATIONS | GOLDEN ZONE
+var Leg gzUpLeg   = na
+var Leg gzDownLeg = na
+
+var float gzLastHigh = na
+var int   gzLastHighT = na
+var int   gzLastHighBar = na
+var float gzLastLow  = na
+var int   gzLastLowT = na
+var int   gzLastLowBar = na
+
+if barstate.isconfirmed and not na(gzPh)
+    hBar = bar_index - gzPivotLen
+    if na(gzLastHigh) or gzPh > gzLastHigh or hBar > gzLastLowBar
+        gzLastHigh    := gzPh
+        gzLastHighT   := time[gzPivotLen]
+        gzLastHighBar := hBar
+
+if barstate.isconfirmed and not na(gzPl)
+    lBar = bar_index - gzPivotLen
+    if na(gzLastLow) or gzPl < gzLastLow or lBar > gzLastHighBar
+        gzLastLow    := gzPl
+        gzLastLowT   := time[gzPivotLen]
+        gzLastLowBar := lBar
+
+// Extend the working leg live so the zone tracks price before the swing confirms
+if barstate.isconfirmed and not na(gzLastLow) and gzLastLowBar > gzLastHighBar
+    fresh = na(gzUpLeg) or gzUpLeg.startTime != gzLastLowT
+    if fresh
+        if not na(gzUpLeg)
+            gzUpHist.unshift(gzUpLeg)
+            if gzUpHist.size() > GZ_MAX_HIST
+                gzUpHist.pop()
+        gzUpLeg := Leg.new(gzLastLow, gzHiN, gzLastLowT, time[gzHiBack], bar_index - gzHiBack)
+    else if high > gzUpLeg.hi
+        gzUpLeg.hi      := high
+        gzUpLeg.endTime := time
+        gzUpLeg.endBar  := bar_index
+
+if barstate.isconfirmed and not na(gzLastHigh) and gzLastHighBar > gzLastLowBar
+    fresh = na(gzDownLeg) or gzDownLeg.startTime != gzLastHighT
+    if fresh
+        if not na(gzDownLeg)
+            gzDownHist.unshift(gzDownLeg)
+            if gzDownHist.size() > GZ_MAX_HIST
+                gzDownHist.pop()
+        gzDownLeg := Leg.new(gzLoN, gzLastHigh, gzLastHighT, time[gzLoBack], bar_index - gzLoBack)
+    else if low < gzDownLeg.lo
+        gzDownLeg.lo      := low
+        gzDownLeg.endTime := time
+        gzDownLeg.endBar  := bar_index
+//#endregion
+
+//#region VISUALIZATION
+
+hmConviction = math.min(1.0, math.abs(hciDisplay) / hciMax)
+hmTransp     = math.round(100 - hmConviction * 40)
+hmColor      = showHeatmap and hmConviction > 0.125 ? color.new(gradeColor(hciDisplay), hmTransp) : na
+hmTopPlot    = plot(ta.ema(high, 3) + atr * 0.4, "Price Meter Heat Map Top", color = na, editable = false, display = display.none)
+hmBotPlot    = plot(ta.ema(low, 3) - atr * 0.4, "Price Meter Heat Map Bottom", color = na, editable = false, display = display.none)
+plot(hciDisplay, "Price Meter Value", color = gradeColor(hciDisplay), display = display.data_window + display.status_line)
+
+fill(hmTopPlot, hmBotPlot, color = hmColor, title = "Price Meter Heat Map")
+
+if barstate.islast
+    del(zoneBoxes)
+    del(zoneLabels)
+    del(dbgLabels)
+    del(sigLabels)
+    del(hciBoxes)
+    del(hciLabels)
+    del(hciLines)
+    del(gzBoxes)
+    del(gzMarks)
+
+    gzRightT = time(timeframe.period, -gzExtend)
+    if gzDownOn and not na(gzUpLeg)
+        drawGZ(gzUpLeg, true, gzDownColor, gzDownBorder, gzRightT)
+
+    if gzTopOn and not na(gzDownLeg)
+        drawGZ(gzDownLeg, false, gzTopColor, gzTopBorder, gzRightT)
+
+    if gzShowPrev
+        if gzDownOn and gzUpHist.size() > 0
+            for i = 0 to math.min(gzPrevCount, gzUpHist.size()) - 1
+                drawGZ(gzUpHist.get(i), true, gzDownColor, gzDownBorder, gzRightT)
+        if gzTopOn and gzDownHist.size() > 0
+            for i = 0 to math.min(gzPrevCount, gzDownHist.size()) - 1
+                drawGZ(gzDownHist.get(i), false, gzTopColor, gzTopBorder, gzRightT)
+
+    if zones.size() > 0
+        cdMs   = timeframe.in_seconds() * 1000 * RETEST_CD
+        rightT = time(timeframe.period, -5)
+        for i = 0 to zones.size() - 1
+            if not showNearest or isNearest(i)
+                z    = zones.get(i)
+                zMid = (z.top + z.bottom) / 2
+                hasBreak = z.inverted and not na(z.breakTime)
+                isInvalidated = z.invalidated and not na(z.invalidatedTime)
+                currentSide = z.side
+                priorSide = hasBreak ? -z.side : z.side
+                isSeller = currentSide == 1
+                priorIsSeller = priorSide == 1
+                c = isSeller ? sellerColor : buyerColor
+                priorC = priorIsSeller ? sellerColor : buyerColor
+                activeEndT = isInvalidated ? z.invalidatedTime : rightT
+                activeExtend = isInvalidated ? extend.none : extend.right
+                soloExtend = isInvalidated ? extend.left : extend.both
+                activeBg = c
+                zonePrice = str.tostring(math.round_to_mintick(zMid))
+                showFibSource = z.source == "Fib 1.272" or z.source == "Fib 1.618" or z.source == "Fib 2.618"
+                zoneText = dbgZoneSource and showFibSource ? z.source + " | " + zonePrice : zonePrice
+                if hillzoneEnable
+                    if hasBreak
+                        zoneBoxes.push(box.new(z.startTime, z.top, z.breakTime, z.bottom, xloc = xloc.bar_time, extend = extend.left,
+                            border_color = priorC, border_width = 1,
+                            bgcolor = priorC))
+                        zoneBoxes.push(box.new(z.breakTime, z.top, activeEndT, z.bottom, xloc = xloc.bar_time, extend = activeExtend,
+                            border_color = c, border_width = 1,
+                            bgcolor = activeBg,
+                            text = zoneText,
+                            text_color = chart.fg_color, text_size = size.small, text_halign = text.align_right))
+                    else
+                        zoneBoxes.push(box.new(z.startTime, z.top, activeEndT, z.bottom, xloc = xloc.bar_time, extend = soloExtend,
+                            border_color = c, border_width = 1,
+                            bgcolor = activeBg,
+                            text = zoneText,
+                            text_color = chart.fg_color, text_size = size.small, text_halign = text.align_right))
+
+                
+                if retestLabels and z.retestTimes.size() > 0
+                    int lastDrawn = na
+                    for ri = z.retestTimes.size() - 1 to 0
+                        rt = z.retestTimes.get(ri)
+                        rtSide = hasBreak and rt >= z.breakTime ? currentSide : priorSide
+                        rtIsSeller = rtSide == 1
+                        rtC = rtIsSeller ? sellerColor : buyerColor
+                        if (not isInvalidated or rt < z.invalidatedTime) and (na(lastDrawn) or math.abs(rt - lastDrawn) >= cdMs)
+                            lastDrawn := rt
+                            zoneLabels.push(label.new(rt, na, "R", xloc = xloc.bar_time,
+                                 yloc      = rtIsSeller ? yloc.abovebar : yloc.belowbar,
+                                 style     = rtIsSeller ? label.style_label_down : label.style_label_up,
+                                 color     = color.new(rtC, 0),
+                                 textcolor = color.white, size = size.small))
+
+                
+                if breakLabels and not na(z.breakTime)
+                    breakWasResistance = priorSide == 1
+                    zoneLabels.push(label.new(z.breakTime, na, "", xloc = xloc.bar_time,
+                         yloc  = breakWasResistance ? yloc.belowbar : yloc.abovebar,
+                         style = breakWasResistance ? label.style_triangleup : label.style_triangledown,
+                         color = color.new(BREAK_BLUE, 0), size = size.tiny))
+                    if isInvalidated and hasBreak and z.invalidatedTime != z.breakTime
+                        finalBreakWasResistance = currentSide == 1
+                        zoneLabels.push(label.new(z.invalidatedTime, na, "", xloc = xloc.bar_time,
+                             yloc  = finalBreakWasResistance ? yloc.belowbar : yloc.abovebar,
+                             style = finalBreakWasResistance ? label.style_triangleup : label.style_triangledown,
+                             color = color.new(BREAK_BLUE, 0), size = size.tiny))
+
+    
+    if dbgZoneLabels and dbgMarks.size() > 0
+        for d in dbgMarks
+            dbgLabels.push(label.new(d.t, d.y, d.txt, xloc = xloc.bar_time,
+                 style = d.side == 1 ? label.style_label_down : label.style_label_up,
+                 color = color.new(GRAY, 20),
+                 textcolor = color.white, size = size.small, tooltip = d.tip))
+
+    
+    if sigMarks.size() > 0
+        for g in sigMarks
+            if g.kind == DBG_HVA and dbgHvaMarks
+                sigLabels.push(label.new(g.t, g.y, "", xloc = xloc.bar_time,
+                     style = label.style_circle, color = color.orange, size = size.tiny, tooltip = g.tip))
+            if (g.kind == DBG_EQH or g.kind == DBG_EQL) and dbgLiqMarks
+                sigLabels.push(label.new(g.t, g.y, "", xloc = xloc.bar_time,
+                     style = label.style_diamond,
+                     color = g.kind == DBG_EQH ? sellerColor : buyerColor,
+                     size = size.tiny, tooltip = g.tip))
+            if (g.kind == DBG_SH or g.kind == DBG_SL) and dbgSwingMarks
+                sigLabels.push(label.new(g.t, g.y, "", xloc = xloc.bar_time,
+                     style = label.style_cross,
+                     color = g.kind == DBG_SH ? sellerColor : buyerColor,
+                     size = size.tiny, tooltip = g.tip))
+
+    if showHCI
+        meterX1 = bar_index + hciOffset
+        meterX2 = meterX1 + HCI_WIDTH
+
+        for s = 0 to HCI_SEGS - 1
+            v0 = -hciMax + (2 * hciMax) * s / HCI_SEGS
+            v1 = -hciMax + (2 * hciMax) * (s + 1) / HCI_SEGS
+            hciBoxes.push(box.new(meterX1, hciY(v1), meterX2, hciY(v0),
+                 border_color = na, bgcolor = gradeColor((v0 + v1) / 2)))
+
+        if hciScale == "-1 to +1"
+            for ti = -2 to 2
+                t = ti * 0.5
+                hciLines.push(line.new(meterX1, hciY(t), meterX2, hciY(t),
+                     color = color.new(HCI_DARK, 35), width = 1))
+                if ti != 0
+                    hciLabels.push(label.new(meterX2 + 3, hciY(t),
+                         (t > 0 ? "+" : "") + str.tostring(t, "#.#"),
+                         style = label.style_none, textcolor = gradeColor(t), size = size.small))
+        else
+            for t = -5 to 5
+                hciLines.push(line.new(meterX1, hciY(t), meterX2, hciY(t),
+                     color = color.new(HCI_DARK, 35), width = 1))
+                if t != 0
+                    hciLabels.push(label.new(meterX2 + 3, hciY(t),
+                         (t > 0 ? "+" : "") + str.tostring(t),
+                         style = label.style_none, textcolor = gradeColor(t), size = size.small))
+
+        hciVal = math.max(-hciMax, math.min(hciMax, hciDisplay))
+        hciLabels.push(label.new(meterX2, hciY(hciVal), fmtVote(hciDisplay),
+             style = label.style_label_left, color = gradeColor(hciVal), textcolor = HCI_DARK,
+             size = size.normal
+             ))
+//#endregion
+
+//#region ALERTS
+alertcondition(bullishMomentumSignal, "Bullish Momentum Signal", "Bullish Momentum Signal confirmed on {{ticker}} ({{interval}}). Confirmation close: {{close}}")
+alertcondition(bearishMomentumSignal, "Bearish Momentum Signal", "Bearish Momentum Signal confirmed on {{ticker}} ({{interval}}). Confirmation close: {{close}}")
+alertcondition(bullishMomentumSignal or bearishMomentumSignal, "Any Momentum Signal", "Momentum Signal confirmed on {{ticker}} ({{interval}}). Confirmation close: {{close}}")
+
+newHciState = hci >= 3.5 ? 1 : hci <= -3.5 ? -1 : math.abs(hci) < 3.0 ? 0 : hciZoneState
+if barstate.isconfirmed and newHciState != hciZoneState
+    if newHciState == 1
+        alert(syminfo.ticker + " | Price Meter MAX overbought (" + fmtVote(hciDisplay) + ") - all indicators agree", alert.freq_once_per_bar)
+    if newHciState == -1
+        alert(syminfo.ticker + " | Price Meter MAX oversold (" + fmtVote(hciDisplay) + ") - all indicators agree", alert.freq_once_per_bar)
+    hciZoneState := newHciState
+//#endregion
+// Verification logger: original source above is unchanged.
+verifyBars = input.int(10000, "Completed bars to log", minval = 1, maxval = 10000, group = "Verification")
+verifySlot = input.int(0, "Zone slot to verify", minval = 0, maxval = 99, group = "Verification")
+vf(float v) =>
+    na(v) ? "null" : str.tostring(v, "#.################")
+if barstate.isconfirmed and last_bar_index - bar_index < verifyBars
+    vz = zones.size() > verifySlot ? zones.get(verifySlot) : na
+    string record = "{\"time\":" + str.tostring(time)
+    record += ",\"open\":" + vf(open)
+    record += ",\"high\":" + vf(high)
+    record += ",\"low\":" + vf(low)
+    record += ",\"close\":" + vf(close)
+    record += ",\"volume\":" + vf(volume)
+    record += ",\"Price Meter Value\":" + vf(hciDisplay)
+    record += ",\"Verify Volume\":" + vf(volume)
+    record += ",\"Verify Bar Index\":" + vf(bar_index)
+    record += ",\"Verify Closed\":" + vf(1)
+    record += ",\"Verify ATR\":" + vf(atr)
+    record += ",\"Verify RSI vote\":" + vf(voteRSI)
+    record += ",\"Verify Stoch vote\":" + vf(voteStoch)
+    record += ",\"Verify BB vote\":" + vf(voteBB)
+    record += ",\"Verify MACD vote\":" + vf(voteMACD)
+    record += ",\"Verify Raw\":" + vf(hciRaw)
+    record += ",\"Verify Smoothed\":" + vf(hci)
+    record += ",\"Verify Zone Count\":" + vf(zones.size())
+    record += ",\"Verify Zone Top\":" + vf(not na(vz) ? vz.top : na)
+    record += ",\"Verify Zone Bottom\":" + vf(not na(vz) ? vz.bottom : na)
+    record += ",\"Verify Zone Side\":" + vf(not na(vz) ? vz.side : na)
+    record += ",\"Verify Zone Strength\":" + vf(not na(vz) ? vz.strength : na)
+    record += ",\"Verify Bull Confirmed\":" + vf(bullishMomentumSignal ? 1 : 0)
+    record += ",\"Verify Bear Confirmed\":" + vf(bearishMomentumSignal ? 1 : 0)
+    record += ",\"Verify Bull Pending\":" + vf(not na(pendBull) ? 1 : 0)
+    record += ",\"Verify Bear Pending\":" + vf(not na(pendBear) ? 1 : 0)
+    record += ",\"Verify Up Low\":" + vf(not na(gzUpLeg) ? gzUpLeg.lo : na)
+    record += ",\"Verify Up High\":" + vf(not na(gzUpLeg) ? gzUpLeg.hi : na)
+    record += ",\"Verify Down Low\":" + vf(not na(gzDownLeg) ? gzDownLeg.lo : na)
+    record += ",\"Verify Down High\":" + vf(not na(gzDownLeg) ? gzDownLeg.hi : na)
+    record += "}"
+    log.info("{0}", "TA_VERIFY|" + record)

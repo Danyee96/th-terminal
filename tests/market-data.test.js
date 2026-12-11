@@ -11,13 +11,26 @@ test('failed history cannot create simulated prices; only real cache is retained
 });
 test('quote ordering, accurate OHLC bounds and low-price precision',()=>{
  const market=new Market({provider:{id:'nasdaq',mode:'polling'},config:{},log});market.status.session='open';const d=new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'});const s={tk:'TEST',bars:[{d:'2020-01-01',o:90,h:110,l:85,c:100,v:100}],quote:{ts:100}};
- market.applyPrice(s,{price:120,open:130,ts:200});assert.equal(s.bars.at(-1).d,d);assert.equal(s.bars.at(-1).h,130);assert.equal(s.bars.at(-1).l,120);market.applyPrice(s,{price:10,ts:150});assert.equal(s.quote.price,120);
+ market.applyPrice(s,{price:120,open:130,ts:200});assert.equal(s.bars.length,1);assert.equal(s.bars[0].d,'2020-01-01');assert.equal(s.bars[0].h,110);assert.equal(s.bars[0].l,85);market.applyPrice(s,{price:10,ts:150});assert.equal(s.quote.price,120);
  const small={d:'2025-01-01',o:0.000012345678,h:0.000013345678,l:0.000011345678,c:0.000012345678,v:100};assert.equal(packBars([small])[0][4],small.c);
 });
 test('crypto returns use calendar-day periods and official candles preserve volume',()=>{
  const s={bars:candles(),pair:'BTCUSDT'};computeStock(s);const last=s.bars.at(-1).c;assert.equal(s.chgW,(last/s.bars.at(-8).c-1)*100);assert.equal(s.chgM,(last/s.bars.at(-31).c-1)*100);assert.equal(s.chg3M,(last/s.bars.at(-91).c-1)*100);
- const crypto=new CryptoMarket({config:{},log});const c={tk:'BTC',bars:[{d:new Date().toISOString().slice(0,10),o:1,h:3,l:1,c:2,v:0}]};crypto.applyCandle(c,{t:Date.now(),o:'100',h:'120',l:'95',c:'110',q:'12345'},Date.now());assert.deepEqual([c.bars[0].o,c.bars[0].h,c.bars[0].l,c.bars[0].c,c.bars[0].v],[100,120,95,110,12345]);
+ const crypto=new CryptoMarket({config:{},log});const c={tk:'BTC',bars:[{d:new Date().toISOString().slice(0,10),o:1,h:3,l:1,c:2,v:0}]};crypto.applyCandle(c,{t:Date.now(),o:'100',h:'120',l:'95',c:'110',q:'987654',v:'12345'},Date.now());assert.deepEqual([c.bars[0].o,c.bars[0].h,c.bars[0].l,c.bars[0].c,c.bars[0].v],[100,120,95,110,12345]);
 });
 test('invalid market candles are excluded, not repaired with artificial values',()=>{const good=candles(2);assert.equal(validBars([...good,{...good[0],c:NaN},{...good[1],h:1}]).length,2);assert.equal(validBars([{d:'invalid',o:1,h:2,l:1,c:1}]).length,0);});
 
-test('flat prices produce neutral conviction, not false oversold or golden-zone signals',()=>{const s={bars:candles().map(b=>({...b,o:100,h:100,l:100,c:100}))};computeStock(s);assert.equal(s.h,0);assert.equal(s.golden.inZone,false);assert.equal(s.setup.score,0);assert.equal(s.zone.status,'neutral');});
+test('flat prices produce neutral conviction, not false oversold or golden-zone signals',()=>{const s={bars:candles().map(b=>({...b,o:100,h:100,l:100,c:100}))};computeStock(s);assert.ok(Number.isNaN(s.h));assert.equal(s.golden.inZone,false);assert.equal(s.setup.score,0);assert.equal(s.zone.status,'neutral');});
+test('crypto ticker updates never invent a daily candle or replace official OHLCV',()=>{const crypto=new CryptoMarket({config:{},log}),c={tk:'BTC',bars:[{d:'2025-01-01',o:100,h:110,l:90,c:105,v:500}]},before=structuredClone(c.bars);crypto.applyPrice(c,200,Date.now());assert.deepEqual(c.bars,before);assert.equal(c.quote.price,200);});
+test('crypto official base volume and prices retain precision on stream broadcast',()=>{const crypto=new CryptoMarket({config:{},log}),today=new Date().toISOString().slice(0,10),c={tk:'BTC',bars:[{d:today,o:1,h:2,l:1,c:1.5,v:0}]};crypto.coins.set(c.tk,c);crypto.applyCandle(c,{t:Date.now(),o:'0.0000000000012345',h:'0.0000000000013456',l:'0.0000000000011234',c:'0.0000000000012678',v:'123',q:'999999',x:true},1000);assert.equal(c.bars[0].v,123);let payload;crypto.on('quotes',p=>payload=p);crypto.flush();assert.equal(payload[0].bar.c,0.0000000000012678);assert.equal(c.lastBarClosed,true);crypto.applyCandle(c,{t:Date.now(),o:1,h:2,l:1,c:1.5,v:1},999);assert.equal(c.bars[0].v,123);});
+
+test('missing volume stays unavailable and impossible calendar dates are rejected',()=>{
+ const bars=validBars([{d:'2025-01-01',o:1,h:2,l:1,c:1.5},{d:'2025-02-30',o:1,h:2,l:1,c:1.5,v:100}]);
+ assert.equal(bars.length,1);assert.ok(Number.isNaN(bars[0].v));assert.equal(packBars(bars)[0][5],null);
+});
+test('invalid crypto OHLCV and stale ticker events cannot corrupt official candles',()=>{
+ const market=new CryptoMarket({config:{},log}),c={tk:'BTC',bars:[{d:'2026-12-01',o:100,h:120,l:90,c:110,v:500}],quote:{price:110,ts:200}},before=structuredClone(c.bars);
+ const k={t:Date.UTC(2026,11,1),o:100,h:120,l:90,c:110,v:500};
+ for(const invalid of [{...k,h:80},{...k,l:115},{...k,v:-1},{...k,v:undefined},{...k,t:NaN}])market.applyCandle(c,invalid,300);
+ assert.deepEqual(c.bars,before);market.applyPrice(c,10,100);assert.equal(c.quote.price,110);
+});

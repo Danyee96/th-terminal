@@ -1,0 +1,331 @@
+{
+  "symbol": "BINANCE:BTCUSDT",
+  "interval": "1d",
+  "checkedAt": "2026-12-11T22:40:18.149Z",
+  "referenceRows": 3403,
+  "compared": 3403,
+  "exactCandles": 3334,
+  "exactCandlePercent": 97.97237731413459,
+  "maxRelativeDifference": {
+    "o": 0.0031848725017228933,
+    "h": 0.0013774104683195593,
+    "l": 0.0000987726425546141,
+    "c": 0.003985336092241533,
+    "v": 0.0458041476983568
+  },
+  "missingCount": 0,
+  "missing": [],
+  "mismatchCounts": {
+    "o": 13,
+    "h": 1,
+    "l": 1,
+    "c": 9,
+    "v": 69
+  },
+  "firstMismatches": [
+    {
+      "time": "2017-12-04T00:00:00.000Z",
+      "field": "h",
+      "reference": 11616,
+      "actual": 11600
+    },
+    {
+      "time": "2017-12-04T00:00:00.000Z",
+      "field": "c",
+      "reference": 11616,
+      "actual": 11579
+    },
+    {
+      "time": "2017-12-04T00:00:00.000Z",
+      "field": "v",
+      "reference": 4629.769359,
+      "actual": 4663.424562
+    },
+    {
+      "time": "2017-12-05T00:00:00.000Z",
+      "field": "o",
+      "reference": 11608,
+      "actual": 11571.03
+    },
+    {
+      "time": "2017-12-05T00:00:00.000Z",
+      "field": "v",
+      "reference": 5541.611055,
+      "actual": 5550.732055
+    },
+    {
+      "time": "2017-12-06T00:00:00.000Z",
+      "field": "o",
+      "reference": 11698,
+      "actual": 11699.99
+    },
+    {
+      "time": "2017-12-06T00:00:00.000Z",
+      "field": "c",
+      "reference": 13545.53,
+      "actual": 13550.05
+    },
+    {
+      "time": "2017-12-06T00:00:00.000Z",
+      "field": "v",
+      "reference": 6708.407183,
+      "actual": 6707.946319
+    },
+    {
+      "time": "2017-12-07T00:00:00.000Z",
+      "field": "o",
+      "reference": 13545.53,
+      "actual": 13541.01
+    },
+    {
+      "time": "2017-12-07T00:00:00.000Z",
+      "field": "c",
+      "reference": 16533.11,
+      "actual": 16599
+    },
+    {
+      "time": "2017-12-07T00:00:00.000Z",
+      "field": "v",
+      "reference": 7488.515184,
+      "actual": 7487.065695
+    },
+    {
+      "time": "2017-12-08T00:00:00.000Z",
+      "field": "o",
+      "reference": 16552.9,
+      "actual": 16599
+    },
+    {
+      "time": "2017-12-08T00:00:00.000Z",
+      "field": "v",
+      "reference": 17590.885276,
+      "actual": 17589.013136
+    },
+    {
+      "time": "2017-12-09T00:00:00.000Z",
+      "field": "o",
+      "reference": 15880,
+      "actual": 15880.01
+    },
+    {
+      "time": "2017-12-09T00:00:00.000Z",
+      "field": "c",
+      "reference": 14699.97,
+      "actual": 14656.07
+    },
+    {
+      "time": "2017-12-09T00:00:00.000Z",
+      "field": "v",
+      "reference": 13914.207707,
+      "actual": 13918.758687
+    },
+    {
+      "time": "2017-12-10T00:00:00.000Z",
+      "field": "o",
+      "reference": 14699.97,
+      "actual": 14664.01
+    },
+    {
+      "time": "2017-12-10T00:00:00.000Z",
+      "field": "v",
+      "reference": 16555.628427,
+      "actual": 16553.037173
+    },
+    {
+      "time": "2017-12-11T00:00:00.000Z",
+      "field": "c",
+      "reference": 16560.02,
+      "actual": 16587.97
+    },
+    {
+      "time": "2017-12-11T00:00:00.000Z",
+      "field": "v",
+      "reference": 11819.32424,
+      "actual": 11820.401762
+    },
+    {
+      "time": "2017-12-12T00:00:00.000Z",
+      "field": "o",
+      "reference": 16560.04,
+      "actual": 16587.97
+    },
+    {
+      "time": "2017-12-12T00:00:00.000Z",
+      "field": "c",
+      "reference": 16350,
+      "actual": 16349.99
+    },
+    {
+      "time": "2017-12-12T00:00:00.000Z",
+      "field": "v",
+      "reference": 9438.507116,
+      "actual": 9436.802411
+    },
+    {
+      "time": "2017-12-13T00:00:00.000Z",
+      "field": "o",
+      "reference": 16350,
+      "actual": 16349.99
+    },
+    {
+      "time": "2017-12-13T00:00:00.000Z",
+      "field": "c",
+      "reference": 16020.42,
+      "actual": 16033.29
+    },
+    {
+      "time": "2017-12-13T00:00:00.000Z",
+      "field": "v",
+      "reference": 12415.141113,
+      "actual": 12416.328801
+    },
+    {
+      "time": "2017-12-14T00:00:00.000Z",
+      "field": "o",
+      "reference": 16046.58,
+      "actual": 16030.34
+    },
+    {
+      "time": "2017-12-14T00:00:00.000Z",
+      "field": "c",
+      "reference": 16340,
+      "actual": 16334.98
+    },
+    {
+      "time": "2017-12-14T00:00:00.000Z",
+      "field": "v",
+      "reference": 11615.766474,
+      "actual": 11616.867151
+    },
+    {
+      "time": "2017-12-15T00:00:00.000Z",
+      "field": "o",
+      "reference": 16339.99,
+      "actual": 16334.98
+    },
+    {
+      "time": "2017-12-15T00:00:00.000Z",
+      "field": "l",
+      "reference": 16300.06,
+      "actual": 16298.45
+    },
+    {
+      "time": "2017-12-15T00:00:00.000Z",
+      "field": "c",
+      "reference": 17516.81,
+      "actual": 17539.83
+    },
+    {
+      "time": "2017-12-15T00:00:00.000Z",
+      "field": "v",
+      "reference": 9181.486777,
+      "actual": 9181.273947
+    },
+    {
+      "time": "2017-12-16T00:00:00.000Z",
+      "field": "v",
+      "reference": 4202.72596,
+      "actual": 4202.628709
+    },
+    {
+      "time": "2017-12-17T00:00:00.000Z",
+      "field": "o",
+      "reference": 19102.66,
+      "actual": 19120.19
+    },
+    {
+      "time": "2017-12-17T00:00:00.000Z",
+      "field": "v",
+      "reference": 9178.028006,
+      "actual": 9177.183434
+    },
+    {
+      "time": "2017-12-18T00:00:00.000Z",
+      "field": "o",
+      "reference": 18865,
+      "actual": 18860.04
+    },
+    {
+      "time": "2017-12-18T00:00:00.000Z",
+      "field": "v",
+      "reference": 10622.013554,
+      "actual": 10624.633071
+    },
+    {
+      "time": "2018-02-05T00:00:00.000Z",
+      "field": "v",
+      "reference": 63402.314482,
+      "actual": 63403.182579
+    },
+    {
+      "time": "2018-02-10T00:00:00.000Z",
+      "field": "o",
+      "reference": 8683.92,
+      "actual": 8683.93
+    },
+    {
+      "time": "2018-02-10T00:00:00.000Z",
+      "field": "v",
+      "reference": 49379.853135,
+      "actual": 49381.512653
+    },
+    {
+      "time": "2018-03-04T00:00:00.000Z",
+      "field": "v",
+      "reference": 17122.482572,
+      "actual": 17295.918653
+    },
+    {
+      "time": "2018-03-12T00:00:00.000Z",
+      "field": "v",
+      "reference": 42230.347513,
+      "actual": 42230.77793
+    },
+    {
+      "time": "2018-03-20T00:00:00.000Z",
+      "field": "v",
+      "reference": 44863.376166,
+      "actual": 44865.105835
+    },
+    {
+      "time": "2018-03-23T00:00:00.000Z",
+      "field": "v",
+      "reference": 39990.868008,
+      "actual": 39991.007666
+    },
+    {
+      "time": "2018-03-26T00:00:00.000Z",
+      "field": "v",
+      "reference": 44031.973832,
+      "actual": 44033.59566
+    },
+    {
+      "time": "2018-04-15T00:00:00.000Z",
+      "field": "v",
+      "reference": 27945.872618,
+      "actual": 27946.720444
+    },
+    {
+      "time": "2018-05-16T00:00:00.000Z",
+      "field": "v",
+      "reference": 31130.22498,
+      "actual": 31130.718908
+    },
+    {
+      "time": "2018-05-23T00:00:00.000Z",
+      "field": "v",
+      "reference": 42908.692673,
+      "actual": 42910.666774
+    },
+    {
+      "time": "2018-05-29T00:00:00.000Z",
+      "field": "v",
+      "reference": 39406.83952,
+      "actual": 39407.21183
+    }
+  ],
+  "exactMatch": false,
+  "limitations": [
+    "Closed historical exchange candles only; this does not verify intrabar delivery, latency or other exchanges."
+  ]
+}

@@ -27,7 +27,7 @@ import * as research from "../providers/crypto/research.js";
 
 const utcToday = () => new Date().toISOString().slice(0, 10);
 const DAY = 24 * 3600_000;
-const r4 = (v) => (Number.isFinite(v) ? Math.round(v * 1e12) / 1e12 : v);
+
 
 export class CryptoMarket extends EventEmitter {
   constructor({ config, log }) {
@@ -121,14 +121,14 @@ export class CryptoMarket extends EventEmitter {
     try {
       const j = JSON.parse(await fs.readFile(file, "utf8"));
       j.bars=validBars(j.bars);
-      if(j.bars.length>60)cached=j;
-      if (Date.now() - j.fetchedAt < 60 * 60_000 && j.bars?.length > 60) { c.bars = j.bars;c.historyStale=false;c.histAt=j.fetchedAt; return true; }
+      if(j.volumeUnit==='base'&&j.bars.length>60)cached=j;
+      if (j.volumeUnit==='base' && Date.now() - j.fetchedAt < 60 * 60_000 && j.bars?.length > 60) { c.bars = j.bars;c.historyStale=false;c.histAt=j.fetchedAt; return true; }
     } catch { /* no cache */ }
     try {
       const bars = validBars(await binance.dailyCandles(c.pair, 730));
       if (bars.length < 60) throw new Error(`only ${bars.length} candles`);
       c.bars = bars;c.historyStale=false;c.histAt=Date.now();
-      await fs.writeFile(file, JSON.stringify({ fetchedAt: Date.now(), bars }));
+      await fs.writeFile(file, JSON.stringify({ volumeUnit:'base', fetchedAt: Date.now(), bars }));
       return true;
     } catch (e) {
       this.log.warn(`Crypto history failed for ${c.tk}: ${e.message}`);
@@ -140,7 +140,7 @@ export class CryptoMarket extends EventEmitter {
   /** Replace the last few daily candles with Binance's official values. */
   async refreshRecentCandles() {
     await mapLimit([...this.coins.values()], 4, async (c) => {
-      const recent = await binance.dailyCandles(c.pair, 3);
+      const recent = validBars(await binance.dailyCandles(c.pair, 3));
       for (const b of recent) {
         const i = c.bars.findIndex((x) => x.d === b.d);
         if (i >= 0) c.bars[i] = b; else if (b.d > c.bars.at(-1).d) c.bars.push(b);
@@ -220,20 +220,21 @@ export class CryptoMarket extends EventEmitter {
 
   /** Crypto trades 24/7: update today's UTC candle, or open a new one at midnight UTC. */
   applyPrice(c, price, ts) {
-    if (!(price > 0) || !c.bars.length) return;
-    const today = utcToday(), last = c.bars.at(-1);
-    if (last.d === today) { last.c = price; last.h = Math.max(last.h, price); last.l = Math.min(last.l, price); }
-    else if (last.d < today) c.bars.push({ d: today, o: last.c, h: Math.max(last.c, price), l: Math.min(last.c, price), c: price, v: 0 });
+    if (!Number.isFinite(price)||price<=0||!c.bars.length||(c.quote?.ts&&ts&&ts<c.quote.ts)) return;
+    // A ticker carries no authoritative OHLCV. Wait for official klines instead
+    // of inventing an open or widening high/low with a different event stream.
     c.quote = { price, ts: ts || Date.now(), session: "open" };
     this.status.lastQuoteAt = Date.now();
     this.dirty.add(c.tk);
   }
 
   applyCandle(c,k,ts){
-    if(!k || ![+k.o,+k.h,+k.l,+k.c].every(v=>Number.isFinite(v)&&v>0))return;
-    const bar={d:new Date(k.t).toISOString().slice(0,10),o:+k.o,h:+k.h,l:+k.l,c:+k.c,v:+k.q||0};
+    if(!k || !Number.isFinite(k.t)||![+k.o,+k.h,+k.l,+k.c].every(v=>Number.isFinite(v)&&v>0)||k.v==null||!Number.isFinite(+k.v)||+k.v<0||+k.h<Math.max(+k.o,+k.c)||+k.l>Math.min(+k.o,+k.c)||+k.l>+k.h)return;
+    if(c.candleTimestamp&&ts&&ts<c.candleTimestamp)return;
+    const bar={d:new Date(k.t).toISOString().slice(0,10),o:+k.o,h:+k.h,l:+k.l,c:+k.c,v:+k.v};
     const last=c.bars.at(-1);if(!last)return;
     if(bar.d===last.d)Object.assign(last,bar);else if(bar.d>last.d)c.bars.push(bar);else return;
+    c.candleTimestamp=ts||Date.now();c.lastBarClosed=!!k.x;
     c.quote={price:bar.c,ts:ts||Date.now(),session:"open"};this.status.lastQuoteAt=Date.now();this.dirty.add(c.tk);
   }
 
@@ -355,7 +356,7 @@ export class CryptoMarket extends EventEmitter {
     if (this.dirty.size) {
       const batch = [...this.dirty].map((tk) => {
         const c = this.coins.get(tk), b = c.bars.at(-1);
-        return { tk, quote: c.quote, bar: { d: b.d, o: r4(b.o), h: r4(b.h), l: r4(b.l), c: r4(b.c), v: b.v } };
+        return { tk, quote: c.quote, bar: { d: b.d, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v } };
       });
       this.dirty.clear();
       this.version++;

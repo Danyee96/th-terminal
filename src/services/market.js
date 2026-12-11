@@ -37,7 +37,6 @@ function sessionFrom(status) {
   return clockSession();
 }
 
-const round = (v) => (Number.isFinite(v) ? Math.round(v * 1e12) / 1e12 : v);
 const safeName = (tk) => tk.replace(/[^A-Z0-9]/gi, "_");
 
 export class Market extends EventEmitter {
@@ -111,7 +110,7 @@ export class Market extends EventEmitter {
         j.bars=validBars(j.bars);
         if(j.source === this.provider.id && j.source !== "simulated" && j.bars?.length > 60) cached=j;
         const fresh = Date.now() - j.fetchedAt < this.config.historyRefreshMin * 60_000;
-        if (fresh && j.source === this.provider.id && j.bars?.length > 60) {
+        if (fresh && j.candleMode === "provider-history-v1" && j.source === this.provider.id && j.bars?.length > 60) {
           s.bars = j.bars; s.source = j.source; s.histAt = j.fetchedAt; s.historyStale=false;
           return true;
         }
@@ -120,14 +119,12 @@ export class Market extends EventEmitter {
     try {
       const bars = validBars(await this.provider.history(s.tk, { years: this.config.historyYears }));
       if (bars.length < 60) throw new Error(`only ${bars.length} bars`);
-      // keep today's live candle if the provider's history doesn't include it yet
-      const live = s.bars.at(-1);
-      if (live && live.d > bars.at(-1).d) bars.push(live);
+      // Authoritative provider history replaces previously quote-built candles.
       s.bars = bars; s.source = this.provider.id; s.histAt = Date.now(); s.historyStale=false;
       this.status.unavailable = this.status.unavailable.filter(t => t !== s.tk);
       delete this.status.historyErrors[s.tk];
       this.version++;
-      await fs.writeFile(file, JSON.stringify({ fetchedAt: s.histAt, source: s.source, bars }));
+      await fs.writeFile(file, JSON.stringify({ candleMode:"provider-history-v1", fetchedAt: s.histAt, source: s.source, bars }));
       return true;
     } catch (e) {
       this.log.warn(`History failed for ${s.tk}: ${e.message}`);
@@ -208,7 +205,7 @@ export class Market extends EventEmitter {
 
   /** Update a stock's quote and, during regular hours, today's candle. */
   applyPrice(s, q) {
-    if(!s.bars.length || (s.quote?.ts && q.ts && q.ts < s.quote.ts))return;
+    if(!Number.isFinite(q.price)||q.price<=0||!s.bars.length || (s.quote?.ts && q.ts && q.ts < s.quote.ts))return;
     s.quote = {
       price: q.price,
       prevClose: Number.isFinite(q.prevClose) ? q.prevClose : s.quote?.prevClose,
@@ -217,18 +214,8 @@ export class Market extends EventEmitter {
       receivedAt: Date.now(),
       session: this.status.session,
     };
-    // Daily indicators follow regular-session candles; extended hours stay in the quote.
-    const live = this.provider.alwaysOpen || (this.status.session === "open" && s.bars.length > 0);
-    if (live && s.bars.length) {
-      const today = this.provider.alwaysOpen ? s.bars.at(-1).d : etDate();
-      const last = s.bars.at(-1);
-      if (last.d === today) {
-        last.c = q.price; last.h = Math.max(last.h, q.price); last.l = Math.min(last.l, q.price);
-        if (Number.isFinite(q.volume) && q.volume > 0) last.v = q.volume;
-      } else if (last.d < today) {
-        s.bars.push({ d: today, o: q.open > 0 ? q.open : q.price, h: Math.max(q.open || q.price,q.price), l: Math.min(q.open || q.price,q.price), c: q.price, v: q.volume > 0 ? q.volume : 0 });
-      }
-    }
+    // Quotes/trades do not contain a complete daily OHLCV candle. Keep them
+    // separate; only provider history may replace chart/indicator candles.
     this.dirty.add(s.tk);
   }
 
@@ -261,7 +248,7 @@ export class Market extends EventEmitter {
     if (!this.dirty.size) return;
     const batch = [...this.dirty].map((tk) => {
       const s = this.stocks.get(tk), b = s.bars.at(-1);
-      return { tk, quote: s.quote, bar: { d: b.d, o: round(b.o), h: round(b.h), l: round(b.l), c: round(b.c), v: b.v } };
+      return { tk, quote: s.quote, bar: { d: b.d, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v } };
     });
     this.dirty.clear();
     this.version++;
@@ -292,4 +279,4 @@ export class Market extends EventEmitter {
 }
 
 /** Compact bars for the wire: [date, open, high, low, close, volume]. */
-export const packBars = (bars) => bars.map((b) => [b.d, round(b.o), round(b.h), round(b.l), round(b.c), b.v || 0]);
+export const packBars = (bars) => bars.map((b) => [b.d, b.o, b.h, b.l, b.c, Number.isFinite(b.v) ? b.v : null]);

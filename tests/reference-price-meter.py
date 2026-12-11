@@ -12,16 +12,15 @@ def ew(a,n,seed_sma=False):
  for v in a:
   if math.isfinite(v):
    if math.isfinite(prev):prev=k*v+(1-k)*prev
-   elif seed_sma:
+   else:
     seed.append(v)
     if len(seed)==n:prev=sum(seed)/n
-   else:prev=v
   out.append(prev)
  return out
 def sd(a,n):
  out=[]
  for i in range(len(a)):
-  w=a[max(0,i-n+1):i+1];m=sum(w)/n
+  w=[v for v in a[:i+1] if math.isfinite(v)][-n:];m=sum(w)/n
   out.append(math.sqrt(sum((v-m)**2 for v in w)/n) if len(w)==n and all(map(math.isfinite,w)) else math.nan)
  return out
 g=[math.nan]+[max(c[i]-c[i-1],0) for i in range(1,len(c))];l=[math.nan]+[max(c[i-1]-c[i],0) for i in range(1,len(c))];rg,rl=ew(g,14,True),ew(l,14,True)
@@ -29,7 +28,7 @@ r=[math.nan if not math.isfinite(u) else 100 if d==0 else 100-100/(1+u/d) for u,
 st=[]
 for i,v in enumerate(r):
  w=[x for x in r[max(0,i-13):i+1] if math.isfinite(x)]
- st.append(math.nan if not w or not math.isfinite(v) else 50 if max(w)==min(w) else (v-min(w))/(max(w)-min(w))*100)
+ st.append(math.nan if not w or not math.isfinite(v) else math.nan if max(w)==min(w) else (v-min(w))/(max(w)-min(w))*100)
 st=average(st,3);f,s=ew(c,12),ew(c,26);ml=[x-y for x,y in zip(f,s)];sig=ew(ml,9);hist=[x-y for x,y in zip(ml,sig)];hs=sd(hist,100);basis=average(c,20);dev=sd(c,20)
 cl=lambda v:max(-1,min(1,v)) if math.isfinite(v) else math.nan
 votes=[]

@@ -11,7 +11,7 @@ function summary(c, deriv) {
     price: r(c.price, 8), date: c.bars.at(-1).d,
     change: { d1: r(c.chg), w1: r(c.chgW), m1: r(c.chgM), m3: r(c.chg3M) },
     marketCapB: r(c.capNow), volume24hB: r(c.volB), circulatingSupply: c.circ, ath: c.ath, fromAthPct: r(c.athChg),
-    hci: { value: r(c.h), label: c.h <= DEFAULT_CFG.lo ? "too low" : c.h >= DEFAULT_CFG.hi ? "too high" : "neutral" },
+    hci: { value: r(c.h), label: !Number.isFinite(c.h) ? "unavailable" : c.h <= DEFAULT_CFG.lo ? "too low" : c.h >= DEFAULT_CFG.hi ? "too high" : "neutral" },
     hillZone: { status: c.zone.status, sellers: c.zone.sellers.map((z) => ({ level: r(z.level, 8), touches: z.touches })), buyers: c.zone.buyers.map((z) => ({ level: r(z.level, 8), touches: z.touches })) },
     divergence: c.div ? c.div.type : null,
     goldenZone: { direction: c.golden.dir, top: r(c.golden.top, 8), bottom: r(c.golden.bot, 8), inZone: c.golden.inZone },

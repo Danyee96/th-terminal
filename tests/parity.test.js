@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseCSV,parsePineLogs,exportBars,compareTradingView} from '../src/shared/parity.js';
+const rows=Array.from({length:140},(_,i)=>({time:new Date(Date.UTC(2025,0,i+1)).toISOString(),open:String(100+Math.sin(i/3)),high:String(102+Math.sin(i/3)),low:String(98+Math.sin(i/3)),close:String(100+Math.sin(i/3)),volume:'1000','Price Meter Value':'0','Verify Bar Index':String(i)}));
+test('CSV parser handles BOM, quoted header delimiters, escaped quotes, multiline cells and CRLF',()=>{const r=parseCSV('\uFEFFtime,"a,b",note\r\n1,"2,3","say ""yes""\nnext"\r\n');assert.deepEqual(r,[{time:'1','a,b':'2,3',note:'say "yes"\nnext'}]);assert.throws(()=>parseCSV('a,b\n"oops'),/Unclosed/);});
+test('verifier reports real mismatches and cannot claim whole-toolkit parity',()=>{const report=compareTradingView(rows);assert.equal(report.status,'calculation-mismatch');assert.ok(report.calculationMismatchCount>0);assert.equal(report.wholeToolkitVerified,false);assert.ok(report.missingFields.includes('Verify Zone Top'));});
+test('missing original plots, duplicate timestamps and malformed candles fail explicitly',()=>{assert.throws(()=>compareTradingView([{...rows[0],'Price Meter Value':undefined}].map(r=>{delete r['Price Meter Value'];return r;})),/missing/);assert.throws(()=>exportBars([rows[0],rows[0]]),/timestamps/);assert.throws(()=>exportBars([{...rows[0],high:'1'}]),/OHLC/);});
+test('source-volume differences are exposed separately from calculation differences',()=>{const b=exportBars(rows);b[30].v=1;const report=compareTradingView(rows,{inputBars:b});assert.equal(report.status,'input-data-mismatch');assert.equal(report.inputMismatchCount,1);assert.equal(report.inputMismatches[0].field,'v');});
+test('missing readings do not count as numeric zero',()=>{const r=[{...rows[0],'Price Meter Value':'0'}];const report=compareTradingView(r);assert.equal(report.calculationMismatchCount,1);assert.equal(report.firstMismatches[0].actual,null);assert.equal(report.firstMismatches[0].reference,0);});
+
+test('Pine log import strips timestamps, orders records and deduplicates live entries',()=>{const text='[2026-01-01] TA_VERIFY|{"time":2,"close":3}\n[2026-01-01] TA_VERIFY|{"time":1,"close":2}\n[2026-01-01] TA_VERIFY|{"time":2,"close":4}';assert.deepEqual(parsePineLogs(text),[{time:1,close:2},{time:2,close:4}]);assert.throws(()=>parsePineLogs('TA_VERIFY|{'),/Incomplete/);assert.throws(()=>parsePineLogs('no logs'),/No TA_VERIFY/);});
+
+test('Pine log CSV import decodes quoted JSON messages',()=>{assert.deepEqual(parsePineLogs('Date,Message\n2026-01-01,"TA_VERIFY|{""time"":1,""close"":2}"\n'),[{time:1,close:2}]);});

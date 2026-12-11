@@ -12,7 +12,7 @@ const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 export async function dailyCandles(pair, limit = 730) {
   const rows = await getJSON(`${SPOT}/api/v3/klines?symbol=${pair}&interval=1d&limit=${limit}`);
-  return rows.map((k) => ({ d: utcDay(k[0]), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[7] })); // v = quote volume (USDT)
+  return rows.map((k) => ({ d: utcDay(k[0]), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })); // v = base-asset volume, matching Binance chart candles
 }
 
 export async function spotPrices(pairs) {

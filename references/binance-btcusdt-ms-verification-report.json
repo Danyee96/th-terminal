@@ -1,0 +1,152 @@
+{
+  "status": "exported-fields-match",
+  "wholeToolkitVerified": false,
+  "rows": 3403,
+  "comparedFromRow": 0,
+  "zoneSlot": 0,
+  "tolerance": 1e-8,
+  "sourceWarmupVerified": true,
+  "volumeAvailable": true,
+  "missingFields": [],
+  "inputMismatches": [],
+  "inputMismatchCount": 0,
+  "calculationMismatchCount": 0,
+  "stats": {
+    "Price Meter Value": {
+      "compared": 3403,
+      "finitePairs": 3384,
+      "maxAbsoluteError": 8.644196469731469e-13,
+      "mismatches": 0
+    },
+    "Verify ATR": {
+      "compared": 3403,
+      "finitePairs": 3390,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify RSI vote": {
+      "compared": 3403,
+      "finitePairs": 3389,
+      "maxAbsoluteError": 5.551115123125783e-17,
+      "mismatches": 0
+    },
+    "Verify Stoch vote": {
+      "compared": 3403,
+      "finitePairs": 3386,
+      "maxAbsoluteError": 5.88418203051333e-15,
+      "mismatches": 0
+    },
+    "Verify BB vote": {
+      "compared": 3403,
+      "finitePairs": 3403,
+      "maxAbsoluteError": 9.46465128492946e-13,
+      "mismatches": 0
+    },
+    "Verify MACD vote": {
+      "compared": 3403,
+      "finitePairs": 3403,
+      "maxAbsoluteError": 3.8191672047105385e-14,
+      "mismatches": 0
+    },
+    "Verify Raw": {
+      "compared": 3403,
+      "finitePairs": 3386,
+      "maxAbsoluteError": 9.454659277707833e-13,
+      "mismatches": 0
+    },
+    "Verify Smoothed": {
+      "compared": 3403,
+      "finitePairs": 3384,
+      "maxAbsoluteError": 6.9155792203901e-13,
+      "mismatches": 0
+    },
+    "Verify Zone Count": {
+      "compared": 3403,
+      "finitePairs": 3403,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Zone Top": {
+      "compared": 3403,
+      "finitePairs": 3382,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Zone Bottom": {
+      "compared": 3403,
+      "finitePairs": 3382,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Zone Side": {
+      "compared": 3403,
+      "finitePairs": 3393,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Zone Strength": {
+      "compared": 3403,
+      "finitePairs": 3393,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Bull Confirmed": {
+      "compared": 3403,
+      "finitePairs": 3403,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Bear Confirmed": {
+      "compared": 3403,
+      "finitePairs": 3403,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Bull Pending": {
+      "compared": 3403,
+      "finitePairs": 3403,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Bear Pending": {
+      "compared": 3403,
+      "finitePairs": 3403,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Up Low": {
+      "compared": 3403,
+      "finitePairs": 3359,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Up High": {
+      "compared": 3403,
+      "finitePairs": 3359,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Down Low": {
+      "compared": 3403,
+      "finitePairs": 3266,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    },
+    "Verify Down High": {
+      "compared": 3403,
+      "finitePairs": 3266,
+      "maxAbsoluteError": 0,
+      "mismatches": 0
+    }
+  },
+  "firstMismatches": [],
+  "limitations": [
+    "A matching export covers only its symbol, timeframe, settings, period and selected zone slot.",
+    "Chart rendering, every retained zone/history object, and live tick rollback need additional reference captures.",
+    "Historical warmup is unverified unless the first exported Verify Bar Index is zero."
+  ],
+  "referenceSHA256": "566d6de815d1798330c055dca4266b6278c95a635e734dcb5a524c9947ef829b",
+  "settings": {
+    "divergences": true
+  }
+}

@@ -3,7 +3,7 @@ import { DEFAULT_CFG, SIGNALS } from "../shared/indicators.js";
 import { packBars } from "../services/market.js";
 
 const r4 = (v) => (Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : null);
-const hciLabel = (h, c = DEFAULT_CFG) => (h <= c.lo ? "too low" : h >= c.hi ? "too high" : "neutral");
+const hciLabel = (h, c = DEFAULT_CFG) => (!Number.isFinite(h) ? "unavailable" : h <= c.lo ? "too low" : h >= c.hi ? "too high" : "neutral");
 
 /** Public JSON shape of one stock's toolkit readings. */
 function summary(s) {
@@ -12,7 +12,7 @@ function summary(s) {
     price: r4(s.price), date: s.bars.at(-1).d,
     change: { d1: r4(s.chg), w1: r4(s.chgW), m1: r4(s.chgM), m3: r4(s.chg3M) },
     marketCapB: s.capNow>0?r4(s.capNow):null,
-    dataQuality: { historyStale: !!s.historyStale, historyUpdatedAt: s.histAt || null, quoteTimestamp: s.quote?.ts || null, indicatorFormulas: "prototype" },
+    dataQuality: { historyStale: !!s.historyStale, historyUpdatedAt: s.histAt || null, quoteTimestamp: s.quote?.ts || null, indicatorFormulas: "source-derived", tradingViewParity: "unverified" },
     hci: { value: r4(s.h), label: hciLabel(s.h) },
     hillZone: {
       status: s.zone.status,

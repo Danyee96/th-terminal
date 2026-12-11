@@ -41,7 +41,7 @@ export function createNasdaqProvider() {
         .map((r) => {
           const [m, d, y] = r.date.split("/");
           const c = num(r.close), o = num(r.open), h = num(r.high), l = num(r.low);
-          return { d: `${y}-${m}-${d}`, o, h, l, c, v: num(r.volume) || 0 };
+          return { d: `${y}-${m}-${d}`, o, h, l, c, v: num(r.volume) };
         })
         .filter((b) => b.c > 0)
         .reverse(); // oldest first
