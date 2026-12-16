@@ -122,13 +122,13 @@ export class CryptoMarket extends EventEmitter {
       const j = JSON.parse(await fs.readFile(file, "utf8"));
       j.bars=validBars(j.bars);
       if(j.volumeUnit==='base'&&j.bars.length>60)cached=j;
-      if (j.volumeUnit==='base' && Date.now() - j.fetchedAt < 60 * 60_000 && j.bars?.length > 60) { c.bars = j.bars;c.historyStale=false;c.histAt=j.fetchedAt; return true; }
+      if (j.historyDays>=3650 && j.volumeUnit==='base' && Date.now() - j.fetchedAt < 60 * 60_000 && j.bars?.length > 60) { c.bars = j.bars;c.historyStale=false;c.histAt=j.fetchedAt; return true; }
     } catch { /* no cache */ }
     try {
-      const bars = validBars(await binance.dailyCandles(c.pair, 730));
+      const bars = validBars(await binance.dailyCandles(c.pair, 3650));
       if (bars.length < 60) throw new Error(`only ${bars.length} candles`);
       c.bars = bars;c.historyStale=false;c.histAt=Date.now();
-      await fs.writeFile(file, JSON.stringify({ volumeUnit:'base', fetchedAt: Date.now(), bars }));
+      await fs.writeFile(file, JSON.stringify({ volumeUnit:'base', historyDays:3650, fetchedAt: Date.now(), bars }));
       return true;
     } catch (e) {
       this.log.warn(`Crypto history failed for ${c.tk}: ${e.message}`);

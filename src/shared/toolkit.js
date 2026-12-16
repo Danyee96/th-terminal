@@ -22,7 +22,7 @@ export function toolkitHCI(b,options={}){
  const [rd,st,bb,mc]=cfg.sensitivity==='Low'?[25,40,.50,2.5]:cfg.sensitivity==='High'?[15,25,.30,1.5]:[20,30,.40,2];
  const votes=c.map((v,i)=>{const dev=2*sd[i],pct=dev>0?(v-(basis[i]-dev))/(2*dev):.5;return {rsi:clamp((R[i]-50)/rd,-1,1),stoch:clamp((K[i]-50)/st,-1,1),bb:clamp((pct-.5)/bb,-1,1),macd:histSd[i]>0?clamp(hist[i]/(mc*histSd[i]),-1,1):0};});
  const raw=votes.map(v=>v.rsi+v.stoch+v.bb+v.macd),smoothed=ema(raw,cfg.smoothing);
- return {hci:smoothed.map(v=>v/4*cfg.scale),raw,smoothed,votes,atr:pineATR(b,14),heatTop:ema(b.map(x=>x.h),3),heatBottom:ema(b.map(x=>x.l),3)};
+ return {historyStatus:{bars:b.length,requiredBars:133,macdReady:Number.isFinite(histSd.at(-1))},hci:smoothed.map(v=>v/4*cfg.scale),raw,smoothed,votes,atr:pineATR(b,14),heatTop:ema(b.map(x=>x.h),3),heatBottom:ema(b.map(x=>x.l),3)};
 }
 export function goldenLevel(lo,hi,ratio,up,log){return log&&lo>0&&hi>0?Math.exp(up?Math.log(hi)-(Math.log(hi)-Math.log(lo))*ratio:Math.log(lo)+(Math.log(hi)-Math.log(lo))*ratio):up?hi-(hi-lo)*ratio:lo+(hi-lo)*ratio;}
 /** Caller declares whether the latest bar is complete. No date-dependent math. */

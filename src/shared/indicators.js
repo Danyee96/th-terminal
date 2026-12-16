@@ -150,9 +150,9 @@ export function toWeekly(bars) {
     if (monday !== key) {
       if (cur) out.push(cur);
       key = monday;
-      cur = { d: x.d, o: x.o, h: x.h, l: x.l, c: x.c, v: x.v || 0 };
+      cur = { d: x.d, o: x.o, h: x.h, l: x.l, c: x.c, v: Number.isFinite(x.v)?x.v:NaN };
     } else {
-      cur.d = x.d; cur.h = Math.max(cur.h, x.h); cur.l = Math.min(cur.l, x.l); cur.c = x.c; cur.v += x.v || 0;
+      cur.d = x.d; cur.h = Math.max(cur.h, x.h); cur.l = Math.min(cur.l, x.l); cur.c = x.c; cur.v += Number.isFinite(x.v)?x.v:NaN;
     }
   }
   if (cur) out.push(cur);

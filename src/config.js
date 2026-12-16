@@ -13,7 +13,7 @@ export const config = {
   finnhubKey: process.env.FINNHUB_API_KEY || "",
   finnhubMaxSymbols: num(process.env.FINNHUB_MAX_SYMBOLS, 50),
   quotePollMs: Math.max(5000, num(process.env.QUOTE_POLL_MS, 15000)),
-  historyYears: num(process.env.HISTORY_YEARS, 2),
+  historyYears: Math.max(20, num(process.env.HISTORY_YEARS, 20)),
   historyRefreshMin: num(process.env.HISTORY_REFRESH_MIN, 360),
   concurrency: num(process.env.FETCH_CONCURRENCY, 4),
   cacheDir: path.resolve(root, process.env.CACHE_DIR || "data/cache"),

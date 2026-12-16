@@ -10,9 +10,15 @@ const SPOT = "https://api.binance.com";
 const FUT = "https://fapi.binance.com";
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-export async function dailyCandles(pair, limit = 730) {
-  const rows = await getJSON(`${SPOT}/api/v3/klines?symbol=${pair}&interval=1d&limit=${limit}`);
-  return rows.map((k) => ({ d: utcDay(k[0]), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })); // v = base-asset volume, matching Binance chart candles
+export async function dailyCandles(pair, limit = 730, request = getJSON) {
+  const wanted=Math.max(1,Math.floor(limit));let rows=[],endTime=null;
+  while(rows.length<wanted){
+    const batch=await request(`${SPOT}/api/v3/klines?symbol=${pair}&interval=1d&limit=${Math.min(1000,wanted-rows.length)}${endTime===null?'':'&endTime='+endTime}`);
+    if(!batch.length)break;rows=[...batch,...rows];const next=batch[0][0]-1;
+    if(endTime!==null&&next>=endTime)throw Error('Binance history pagination did not advance');endTime=next;
+    if(batch.length<Math.min(1000,wanted-(rows.length-batch.length)))break;
+  }
+  return rows.map(k=>({d:utcDay(k[0]),o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
 }
 
 export async function spotPrices(pairs) {

@@ -110,7 +110,7 @@ export class Market extends EventEmitter {
         j.bars=validBars(j.bars);
         if(j.source === this.provider.id && j.source !== "simulated" && j.bars?.length > 60) cached=j;
         const fresh = Date.now() - j.fetchedAt < this.config.historyRefreshMin * 60_000;
-        if (fresh && j.candleMode === "provider-history-v1" && j.source === this.provider.id && j.bars?.length > 60) {
+        if (fresh && j.candleMode === "provider-history-v1" && j.historyYears >= this.config.historyYears && j.source === this.provider.id && j.bars?.length > 60) {
           s.bars = j.bars; s.source = j.source; s.histAt = j.fetchedAt; s.historyStale=false;
           return true;
         }
@@ -124,7 +124,7 @@ export class Market extends EventEmitter {
       this.status.unavailable = this.status.unavailable.filter(t => t !== s.tk);
       delete this.status.historyErrors[s.tk];
       this.version++;
-      await fs.writeFile(file, JSON.stringify({ candleMode:"provider-history-v1", fetchedAt: s.histAt, source: s.source, bars }));
+      await fs.writeFile(file, JSON.stringify({ candleMode:"provider-history-v1", historyYears:this.config.historyYears, fetchedAt: s.histAt, source: s.source, bars }));
       return true;
     } catch (e) {
       this.log.warn(`History failed for ${s.tk}: ${e.message}`);
