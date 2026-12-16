@@ -14,7 +14,7 @@ export const config = {
   finnhubMaxSymbols: num(process.env.FINNHUB_MAX_SYMBOLS, 50),
   quotePollMs: Math.max(5000, num(process.env.QUOTE_POLL_MS, 15000)),
   historyYears: Math.max(20, num(process.env.HISTORY_YEARS, 20)),
-  historyRefreshMin: num(process.env.HISTORY_REFRESH_MIN, 360),
+  historyRefreshMin: num(process.env.HISTORY_REFRESH_MIN, 15),
   concurrency: num(process.env.FETCH_CONCURRENCY, 4),
   cacheDir: path.resolve(root, process.env.CACHE_DIR || "data/cache"),
   logLevel: process.env.LOG_LEVEL || "info",
