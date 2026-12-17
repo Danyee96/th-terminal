@@ -1,5 +1,4 @@
 import http from "node:http";
-import {mkdirSync,writeFileSync} from "node:fs";
 import {createAssetBundle} from "./lib/assets.js";
 import path from "node:path";
 import express from "express";
@@ -14,14 +13,9 @@ import { cryptoRouter } from "./routes/crypto.js";
 import { CryptoMarket } from "./services/crypto.js";
 
 import { createAuth } from "./auth.js";
-const auth = createAuth({ root: config.root, onSettings: () => {
-  if(process.env.NODE_ENV!=="production")return false;
-  setTimeout(()=>{mkdirSync(path.join(config.root,"tmp"),{recursive:true});writeFileSync(path.join(config.root,"tmp/restart.txt"),String(Date.now()));},1500).unref();
-  return true;
-} });
+const auth = createAuth({ root: config.root });
 const saved = auth.settings;
-if (saved.provider) config.provider = saved.provider;
-for(const key of ["alpacaKey","alpacaSecret","alpacaFeed"])if(saved[key]!==undefined)config[key]=saved[key];
+if (saved.provider && !process.env.DATA_PROVIDER) config.provider = saved.provider;
 if (saved.quotePollMs) config.quotePollMs = saved.quotePollMs;
 if (saved.finnhubKey !== undefined) config.finnhubKey = saved.finnhubKey;
 if (saved.coingeckoKey !== undefined) process.env.COINGECKO_API_KEY = saved.coingeckoKey;
@@ -47,7 +41,7 @@ app.use("/api", auth.market("stocks"), apiRouter(market));
 app.get("/", (_req, res) => res.redirect("/login.html"));
 app.get("/terminal", (req, res) => auth.active(auth.userFor(req)) ? res.set("Cache-Control","no-store").type("html").send(assets.html) : res.redirect("/login.html"));
 app.get("/index.html", (_req, res) => res.redirect("/login.html"));
-app.get("/admin.html", (req, res, next) => auth.userFor(req)?.role === "superadmin" && auth.active(auth.userFor(req)) ? res.set("Cache-Control","no-store").type("html").send(assets.adminHtml) : res.redirect("/login.html"));
+app.get("/admin.html", (req, res, next) => auth.userFor(req)?.role === "superadmin" && auth.active(auth.userFor(req)) ? next() : res.redirect("/login.html"));
 app.use(assets.prefix+"/shared",express.static(path.join(config.root,"src/shared"),{maxAge:"1y",immutable:true}));
 app.use(assets.prefix,express.static(path.join(config.root,"public"),{maxAge:"1y",immutable:true}));
 app.use("/shared", express.static(path.join(config.root, "src/shared"), { maxAge }));

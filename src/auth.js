@@ -2,19 +2,11 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypt
 import { readFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
-import {createAlpacaProvider} from './providers/alpaca.js';
-import {getJSON} from './lib/http.js';
-async function checkAlpaca(config){
- const provider=createAlpacaProvider(config,(url,options)=>getJSON(url,{...options,timeout:10000,retries:0}));
- const quotes=await provider.quotes(['AAPL']);
- if(!quotes.length||!quotes[0].candle)throw new Error('No candle returned');
- return {feed:config.alpacaFeed,candleDate:quotes[0].candle.d};
-}
 
 const digest = s => createHash('sha256').update(s).digest('hex');
 const hash = password => { const salt=randomBytes(16).toString('hex'); return `${salt}:${scryptSync(password,salt,64).toString('hex')}`; };
 const verify = (password, encoded) => { const [salt,key]=encoded.split(':'); return timingSafeEqual(Buffer.from(key,'hex'),scryptSync(password,salt,64)); };
-export function createAuth({root,onSettings=()=>{},testAlpaca=checkAlpaca}) {
+export function createAuth({root,onSettings=()=>{}}) {
   const dir=process.env.AUTH_DATA_DIR || path.join(root,'data','auth');
   mkdirSync(dir,{recursive:true,mode:0o700});
   const file=path.join(dir,'store.json');
@@ -70,34 +62,8 @@ export function createAuth({root,onSettings=()=>{},testAlpaca=checkAlpaca}) {
   }
   router.post('/admin/users',(req,res)=>{try{const u=validate(req.body,{id:randomBytes(12).toString('hex'),role:'user',access:'full',enabled:true,expiresAt:null,createdAt:new Date().toISOString()});db.users.push(u);save();res.status(201).json(publicUser(u));}catch(e){res.status(400).json({error:e.message});}});
   router.patch('/admin/users/:id',(req,res)=>{const i=db.users.findIndex(u=>u.id===req.params.id);if(i<0)return res.status(404).json({error:'User not found.'});try{const u=validate(req.body,db.users[i]);if(db.users[i].role==='superadmin'&&(!u.enabled||u.role!=='superadmin')&&!db.users.some(x=>x.id!==u.id&&x.role==='superadmin'&&x.enabled))throw new Error('Keep at least one enabled superadmin.');db.users[i]=u;db.sessions=db.sessions.filter(s=>s.userId!==u.id);save();res.json(publicUser(u));}catch(e){res.status(400).json({error:e.message});}});
-  const settingsView=()=>({provider:db.settings.provider||process.env.DATA_PROVIDER||'yahoo',quotePollMs:db.settings.quotePollMs||Number(process.env.QUOTE_POLL_MS)||15000,alpacaConfigured:!!((db.settings.alpacaKey??process.env.ALPACA_API_KEY)&&(db.settings.alpacaSecret??process.env.ALPACA_API_SECRET)),alpacaFeed:db.settings.alpacaFeed||process.env.ALPACA_DATA_FEED||'iex',finnhubConfigured:!!(db.settings.finnhubKey??process.env.FINNHUB_API_KEY),coingeckoConfigured:!!(db.settings.coingeckoKey??process.env.COINGECKO_API_KEY)});
-  function candidateSettings(b){
-    const s={...db.settings};
-    for(const k of ['finnhubKey','coingeckoKey','alpacaKey','alpacaSecret'])if(Object.hasOwn(b,k)){
-      if(typeof b[k]!=='string'||b[k].length>512)throw Error('Invalid API credentials.');
-      s[k]=b[k].trim();
-    }
-    if(Object.hasOwn(b,'alpacaFeed')){if(!['iex','sip'].includes(b.alpacaFeed))throw Error('Select IEX or SIP.');s.alpacaFeed=b.alpacaFeed;}
-    return s;
-  }
-  const alpacaConfig=s=>({alpacaKey:s.alpacaKey??process.env.ALPACA_API_KEY,alpacaSecret:s.alpacaSecret??process.env.ALPACA_API_SECRET,alpacaFeed:s.alpacaFeed||process.env.ALPACA_DATA_FEED||'iex'});
-  async function verifyAlpaca(s){
-    const config=alpacaConfig(s);
-    if(!config.alpacaKey||!config.alpacaSecret)throw Error('Enter both the Alpaca API key and secret.');
-    try{return await testAlpaca(config);}catch(e){throw Error(e.status===401?'Alpaca rejected these credentials. Check the key and secret.':e.status===403?'Alpaca denied this feed. Try IEX for a free account, or check your SIP entitlement.':e.status===429?'Alpaca rate limit reached. Try again shortly.':'Could not verify Alpaca candle access. Check your credentials and connection, then retry.');}
-  }
+  const settingsView=()=>({provider:process.env.DATA_PROVIDER||db.settings.provider||'yahoo',quotePollMs:db.settings.quotePollMs||Number(process.env.QUOTE_POLL_MS)||15000,finnhubConfigured:!!(db.settings.finnhubKey??process.env.FINNHUB_API_KEY),coingeckoConfigured:!!(db.settings.coingeckoKey??process.env.COINGECKO_API_KEY)});
   router.get('/admin/settings',(_req,res)=>res.json(settingsView()));
-  router.post('/admin/settings/alpaca/test',async(req,res)=>{try{res.json({ok:true,...await verifyAlpaca(candidateSettings(req.body||{}))});}catch(e){res.status(400).json({error:e.message});}});
-  router.put('/admin/settings',async(req,res)=>{
-    const b=req.body||{};
-    if(!['nasdaq','alpaca','yahoo'].includes(b.provider)||!Number.isInteger(b.quotePollMs)||b.quotePollMs<5000||b.quotePollMs>3600000)return res.status(400).json({error:'Select a supported provider and polling interval from 5–3600 seconds.'});
-    try{
-      const s={...candidateSettings(b),provider:b.provider,quotePollMs:b.quotePollMs};
-      if(b.provider==='alpaca')await verifyAlpaca(s);
-      db.settings=s;save();
-      const restartScheduled=!!onSettings(s);
-      res.json({...settingsView(),restartRequired:true,restartScheduled});
-    }catch(e){res.status(400).json({error:e.message});}
-  });
+  router.put('/admin/settings',(req,res)=>{const b=req.body||{};if(!['nasdaq','alpaca','yahoo'].includes(b.provider)||!Number.isInteger(b.quotePollMs)||b.quotePollMs<5000||b.quotePollMs>3600000)return res.status(400).json({error:'Select a supported provider and polling interval from 5–3600 seconds.'});if(b.provider==='alpaca'&&(!process.env.ALPACA_API_KEY||!process.env.ALPACA_API_SECRET))return res.status(400).json({error:'Configure ALPACA_API_KEY and ALPACA_API_SECRET on the server first.'});const s={...db.settings,provider:b.provider,quotePollMs:b.quotePollMs};for(const k of ['finnhubKey','coingeckoKey'])if(Object.hasOwn(b,k)){if(typeof b[k]!=='string'||b[k].length>512)return res.status(400).json({error:'Invalid API key.'});s[k]=b[k].trim();}db.settings=s;save();onSettings(s);res.json({...settingsView(),restartRequired:true});});
   return {router,requireUser,market,userFor,allowed,active,settings:db.settings};
 }
