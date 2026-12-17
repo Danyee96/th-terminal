@@ -75,6 +75,7 @@ const unpack=a=>a.map(([d,o,h,l,c,v])=>({d,o,h,l,c,v}));
 const CONN={state:"connecting",retry:0};
 const MARKETS={};
 let MK="stocks",ASSETS=[],BY={},SECTORS=[],THEMES=[],STATUS={};
+function candleFreshness(s){const age=s.historyUpdatedAt?Date.now()-s.historyUpdatedAt:Infinity;return `Candles through ${s.bars.at(-1)?.d||"unknown"} · ${s.historyStale?"refresh failed":age>20*60000?"refresh overdue":"provider history"}`;}
 function calc(s){engineStock(s,CFG);s.dates=s.bars.map(b=>pd(b.d));return s}
 function weekly(s){if(!s.w){s.w={bars:toWeekly(s.bars),timeframe:"W",mk:s.mk};s.w.dates=s.w.bars.map(b=>pd(b.d));computeCore(s.w,CFG)}return s.w}
 async function getJSON(url){const r=await fetch(url);if(r.status===401){location.replace("/login.html");throw new Error("Sign in required")}if(!r.ok)throw Object.assign(new Error(`server replied ${r.status}`),{status:r.status});return r.json()}
@@ -424,7 +425,7 @@ function refreshChart(){const s=BY[S.chart.tk];
 function drawMain(){const C=S.chart,src=chartSrc();
   chInfo=drawChart(chCv,src,{start:C.v.end-C.v.count,end:C.v.end,ov:C.ov,type:C.type,hover:C.hover,noGap:MK==="stocks"&&stockNoGap&&C.type==="candle"});
   const i=chInfo?.idx??src.bars.length-1,b=MK==="stocks"&&stockNoGap&&C.type==="candle"?noGapCandle(src.bars,i):src.bars[i],h=src.hci[i],d=src.dates[i];
-  $("chRead").innerHTML=`<span><b>${d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</b></span><span>O <b>${fmtP(b.o)}</b></span><span>H <b>${fmtP(b.h)}</b></span><span>L <b>${fmtP(b.l)}</b></span><span>C <b>${fmtP(b.c)}</b></span>
+  $("chRead").innerHTML=`<span class="mut">${candleFreshness(BY[C.tk])}</span><span><b>${d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</b></span><span>O <b>${fmtP(b.o)}</b></span><span>H <b>${fmtP(b.h)}</b></span><span>L <b>${fmtP(b.l)}</b></span><span>C <b>${fmtP(b.c)}</b></span>
     <span>Chg <b class="${pc(b.c-b.o)}">${fmtPct((b.c/(src.bars[i-1]||b).c-1)*100)}</b></span><span>Price Meter <b style="color:${isNaN(h)?"":hciHue(h)}">${fmtH(h)}</b></span>${src.toolkit?.historyStatus&&!src.toolkit.historyStatus.macdReady?`<span class="mut">Limited history · MACD warming up (${src.bars.length}/133 candles)</span>`:""}${C.ov.sma50?`<span>SMA50 <b>${isNaN(src.sma50[i])?"—":fmtP(src.sma50[i])}</b></span>`:""}`;superchart.paint();}
 function patternCards(src){return `<div class="card"><div class="ct">Pattern recognition</div>${src.patterns?.length?src.patterns.map(p=>`<div class="pattern-reading"><div class="row"><b>${esc(p.name)}</b><span class="pill ${p.direction==='bull'?'buy':'sell'}">${p.status==='pending-close'?'Awaiting close':p.status==='confirmed'?'Price-confirmed':p.status}</span></div><dl class="kv"><dt>Breakout ${p.direction==='bull'?'above':'below'}</dt><dd>${fmtP(p.breakout)}</dd><dt>Invalidation zone</dt><dd>${fmtP(p.invalidation.low)}–${fmtP(p.invalidation.high)}</dd></dl></div>`).join(''):'<p class="mut">No qualifying pattern in the recent candles.</p>'}<p class="pattern-note">Rule-based candidates. Breakouts require a completed candle; the latest candle cannot confirm one. Invalidation is a price zone, not a guaranteed stop.</p></div>`}
 function renderChartSide(){const s=BY[S.chart.tk],src=chartSrc(),z=src.zone,g=src.golden,h=src.hci[src.hci.length-1],last=src.bars[src.bars.length-1].c,wl=activeList();
@@ -537,7 +538,7 @@ function renderDrawer(){const s=BY[S.drawer];if(!s)return;const z=s.zone,g=s.gol
   const db=$("drawer").querySelector(".db"),sc=db?db.scrollTop:0;
   $("drawer").innerHTML=`<div class="dh"><div style="flex:1;min-width:0"><div class="kicker">${s.sector}${s.themes.length?" · "+s.themes.join(" · "):""}</div>
       <div class="row" style="align-items:baseline;margin-top:6px"><span class="big">${s.tk}</span><span class="mono" style="font-size:20px">${fmtP(s.price)}</span><span class="mono ${pc(s.chg)}">${fmtPct(s.chg)}</span></div>
-      <div class="mut">${esc(s.name)}${s.rank?` · #${s.rank}`:""} · ${fmtCap(s.capNow)}</div></div>
+      <div class="mut">${candleFreshness(s)}</div><div class="mut">${esc(s.name)}${s.rank?` · #${s.rank}`:""} · ${fmtCap(s.capNow)}</div></div>
       <button class="iconbtn" data-act="back" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m14 6-6 6 6 6"/></svg></button>
       <button class="iconbtn" data-act="home" aria-label="Home dashboard" title="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 11 9-8 9 8M5 10v10h14V10M10 20v-7h4v7"/></svg></button>
       <button class="iconbtn" data-act="close-drawer" aria-label="Close">✕</button></div>
@@ -653,30 +654,33 @@ function applyQuotes(mk,list){const M=MARKETS[mk];for(const q of list){const s=M
     if(q.bar){const L=s.bars[s.bars.length-1];if(L.d===q.bar.d)Object.assign(L,q.bar);else if(q.bar.d>L.d)s.bars.push({...q.bar})}
     calc(s);diffEvents(s,prev)}
   M.lastAt=Date.now();checkAlerts();scheduleRefresh(mk)}
-function applyHistory(mk,{tk,bars}){const s=MARKETS[mk].by[tk];if(!s){location.reload();return;}s.bars=unpack(bars);calc(s);scheduleRefresh(mk)}
+function applyHistory(mk,{tk,bars,historyUpdatedAt,historyStale}){const s=MARKETS[mk].by[tk];if(!s){location.reload();return;}s.bars=unpack(bars);s.historyUpdatedAt=historyUpdatedAt||Date.now();s.historyStale=!!historyStale;calc(s);scheduleRefresh(mk)}
 function applyMeta(mk,list){for(const m of list){const s=MARKETS[mk].by[m.tk];if(!s)continue;const{tk,...rest}=m;Object.assign(s,rest);s.capNow=s.shares?s.shares*s.price/1e9:s.capB}scheduleRefresh(mk)}
 let fallbackTimer=null,fallbackBusy=false;
-async function pollLiveSnapshot(){
+async function pollLiveSnapshot(force=false){
   if(fallbackBusy)return;fallbackBusy=true;
   try{
     const updates=await Promise.all(Object.keys(MARKETS).map(async mk=>{
       const data=await getJSON(mk==="crypto"?"/api/crypto/bootstrap":"/api/bootstrap");return {mk,data};
     }));
-    if(!fallbackTimer)return;
+    if(!fallbackTimer&&!force)return;
     for(const {mk,data} of updates){const M=MARKETS[mk];M.status=data.status;if(mk===MK)STATUS=data.status;
       const quotes=[];
       for(const item of data.stocks||data.coins){const s=M.by[item.tk];if(!s){location.reload();return;}const {bars,...meta}=item;Object.assign(s,meta);s.bars=unpack(bars);quotes.push({tk:s.tk,quote:s.quote,bar:s.bars.at(-1)});}
       applyQuotes(mk,quotes);M.lastAt=data.status.lastQuoteAt||null;
       if(mk==="crypto"){applyDeriv(data.deriv||[]);M.research=data.research;M.liqSince=data.liqSince;applyWhales(data.whales||[]);}
     }
-    checkAlerts();CONN.state="polling";renderSource();scheduleRefresh();
+    checkAlerts();if(fallbackTimer)CONN.state="polling";renderSource();scheduleRefresh();
   }catch(e){CONN.state="reconnecting";renderSource();}
   finally{fallbackBusy=false;}
 }
+setInterval(()=>{if(!document.hidden)pollLiveSnapshot(true);},60000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)pollLiveSnapshot(true);});
+window.addEventListener("online",()=>pollLiveSnapshot(true));
 function startPollingFallback(){if(fallbackTimer)return;fallbackTimer=setInterval(pollLiveSnapshot,10000);pollLiveSnapshot();}
 function connectWS(){CONN.state=fallbackTimer?CONN.state:CONN.retry?"reconnecting":"connecting";renderSource();
   const ws=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/ws`);
-  ws.onopen=()=>{clearInterval(fallbackTimer);fallbackTimer=null;CONN.state="connected";CONN.retry=0;renderSource()};
+  ws.onopen=()=>{clearInterval(fallbackTimer);fallbackTimer=null;CONN.state="connected";CONN.retry=0;renderSource();pollLiveSnapshot(true)};
   ws.onmessage=ev=>{let m;try{m=JSON.parse(ev.data)}catch{return}const mk=m.market||"stocks",M=MARKETS[mk];if(!M)return;
     switch(m.type){
       case"quotes":applyQuotes(mk,m.data);break;

@@ -138,10 +138,11 @@ export class Market extends EventEmitter {
   }
 
   async refreshHistories() {
-    this.log.info("Refreshing daily history…");
+    if(this.refreshingHistories)return;this.refreshingHistories=true;
+    try{this.log.info("Refreshing daily history…");
     await mapLimit([...this.stocks.values()], 2, async (s) => {
-      if (await this.loadHistory(s, { useCache: false })) this.emit("history", { tk: s.tk, bars: packBars(s.bars) });
-    });
+      if (await this.loadHistory(s, { useCache: false })) this.emit("history", { tk: s.tk, bars: packBars(s.bars),historyUpdatedAt:s.histAt,historyStale:!!s.historyStale });
+    });}finally{this.refreshingHistories=false;}
   }
 
   async retryUnavailable(){

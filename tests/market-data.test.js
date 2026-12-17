@@ -34,3 +34,7 @@ test('invalid crypto OHLCV and stale ticker events cannot corrupt official candl
  for(const invalid of [{...k,h:80},{...k,l:115},{...k,v:-1},{...k,v:undefined},{...k,t:NaN}])market.applyCandle(c,invalid,300);
  assert.deepEqual(c.bars,before);market.applyPrice(c,10,100);assert.equal(c.quote.price,110);
 });
+
+test('history refresh publishes latest candles and freshness, and overlapping refreshes are skipped',async()=>{
+ const market=new Market({provider:{id:'nasdaq'},config:{},log});market.stocks.set('AMD',{tk:'AMD',bars:candles()});let release,calls=0;const pending=new Promise(r=>release=r);market.loadHistory=async s=>{calls++;await pending;s.bars.push({d:'2026-12-16',o:444.71,h:460.44,l:429.73,c:454.45,v:30251020});s.histAt=123;s.historyStale=false;return true;};let event;market.on('history',e=>event=e);const first=market.refreshHistories();await market.refreshHistories();assert.equal(calls,1);release();await first;assert.equal(event.bars.at(-1)[4],454.45);assert.equal(event.historyUpdatedAt,123);assert.equal(event.historyStale,false);assert.equal(market.refreshingHistories,false);
+});
