@@ -8,7 +8,7 @@ import {createAuth} from '../src/auth.js';
 
 test('roles, expiry, administration, sessions and persistence',async()=>{
  const dir=mkdtempSync(path.join(os.tmpdir(),'th-auth-test-'));process.env.AUTH_DATA_DIR=dir;
- const auth=createAuth({root:dir}),app=express();app.use(express.json());app.use('/api',auth.router);
+ const auth=createAuth({root:dir,testAlpaca:async c=>{if(c.alpacaSecret==='bad')throw Object.assign(Error('private upstream detail'),{status:403});return {feed:c.alpacaFeed,candleDate:'2026-12-18'};}}),app=express();app.use(express.json());app.use('/api',auth.router);
  app.get('/stocks',auth.market('stocks'),(_q,r)=>r.json({ok:true}));app.get('/crypto',auth.market('crypto'),(_q,r)=>r.json({ok:true}));
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base='http://127.0.0.1:'+server.address().port;
  async function request(url,cookie='',method='GET',body){const r=await fetch(base+url,{method,headers:{cookie,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
@@ -36,6 +36,19 @@ test('roles, expiry, administration, sessions and persistence',async()=>{
  assert.equal((await request('/api/admin/users/'+admin.data.user.id,admin.cookie,'PATCH',{enabled:false})).status,400);
  assert.equal((await request('/api/admin/settings',admin.cookie,'PUT',{provider:'nasdaq',quotePollMs:15000,finnhubKey:'test-secret'})).status,200);
  const settings=await request('/api/admin/settings',admin.cookie);assert.equal(settings.data.finnhubConfigured,true);assert.ok(!JSON.stringify(settings.data).includes('test-secret'));
+ const alpaca={provider:'alpaca',quotePollMs:15000,alpacaKey:'private-key-id',alpacaSecret:'private-secret',alpacaFeed:'iex'};
+ assert.equal((await request('/api/admin/settings/alpaca/test','','POST',alpaca)).status,401);
+ const ordinary=await login('full@thterminal.test');assert.equal((await request('/api/admin/settings/alpaca/test',ordinary.cookie,'POST',alpaca)).status,403);
+ assert.equal((await request('/api/admin/settings/alpaca/test',admin.cookie,'POST',alpaca)).data.ok,true);
+ assert.equal((await request('/api/admin/settings',admin.cookie)).data.alpacaConfigured,false);
+ assert.equal((await request('/api/admin/settings',admin.cookie,'PUT',alpaca)).status,200);
+ let view=(await request('/api/admin/settings',admin.cookie)).data;assert.equal(view.alpacaConfigured,true);assert.equal(view.provider,'alpaca');assert.ok(!JSON.stringify(view).includes('private-'));
+ assert.equal((await request('/api/admin/settings',admin.cookie,'PUT',{provider:'alpaca',quotePollMs:15000})).status,200);
+ const denied=await request('/api/admin/settings',admin.cookie,'PUT',{...alpaca,alpacaSecret:'bad',alpacaFeed:'sip'});assert.equal(denied.status,400);assert.match(denied.data.error,/denied this feed/);assert.ok(!denied.data.error.includes('private upstream'));
+ assert.equal((await request('/api/admin/settings',admin.cookie)).data.alpacaFeed,'iex');
+ assert.equal((await request('/api/admin/settings',admin.cookie,'PUT',{...alpaca,alpacaFeed:'invalid'})).status,400);
+ assert.equal((await request('/api/admin/settings',admin.cookie,'PUT',{provider:'alpaca',quotePollMs:15000,alpacaKey:'',alpacaSecret:''})).status,400);
+ assert.equal((await request('/api/admin/settings',admin.cookie,'PUT',{provider:'yahoo',quotePollMs:15000,alpacaKey:'',alpacaSecret:''})).data.alpacaConfigured,false);
  const persisted=createAuth({root:dir});assert.equal(persisted.settings.finnhubKey,'test-secret');assert.ok(persisted.userFor({headers:{cookie:admin.cookie}}));
  assert.equal((await request('/api/admin/users',admin.cookie,'POST',{...body,email:'x@example.test'},)).status,201);
  const cross=await fetch(base+'/api/admin/users',{method:'POST',headers:{cookie:admin.cookie,'Content-Type':'application/json',origin:'https://untrusted.test'},body:JSON.stringify(body)});assert.equal(cross.status,403);
