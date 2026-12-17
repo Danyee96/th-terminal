@@ -9,7 +9,7 @@ import { bindChartGestures } from "/js/chart-gestures.js";
    ===================================================================== */
 import {mountSuperchart} from "/js/superchart.js";
 import { mountToolkit } from "/js/toolkit.js";
-import { computeStock as engineStock, computeCore, toWeekly, isLastBarClosed } from "/shared/indicators.js";
+import { computeStock as engineStock, computeCore, toWeekly, isLastBarClosed, candleDataStatus } from "/shared/indicators.js";
 
 const sessionResponse = await fetch("/api/auth/me");
 if (!sessionResponse.ok) { location.replace("/login.html"); throw new Error("Sign in required"); }
@@ -75,7 +75,7 @@ const unpack=a=>a.map(([d,o,h,l,c,v])=>({d,o,h,l,c,v}));
 const CONN={state:"connecting",retry:0};
 const MARKETS={};
 let MK="stocks",ASSETS=[],BY={},SECTORS=[],THEMES=[],STATUS={};
-function candleFreshness(s){const age=s.historyUpdatedAt?Date.now()-s.historyUpdatedAt:Infinity;return `Candles through ${s.bars.at(-1)?.d||"unknown"} · ${s.historyStale?"refresh failed":age>20*60000?"refresh overdue":"provider history"}`;}
+function candleFreshness(s){const state=candleDataStatus(s);if(state.lagging)return `Delayed indicators · candles through ${state.date}; quote from ${state.quoteDate}`;const age=s.historyUpdatedAt?Date.now()-s.historyUpdatedAt:Infinity;return `Candles through ${s.bars.at(-1)?.d||"unknown"} · ${s.historyStale?"refresh failed":age>20*60000?"refresh overdue":"provider history"}`;}
 function calc(s){engineStock(s,CFG);s.dates=s.bars.map(b=>pd(b.d));return s}
 function weekly(s){if(!s.w){s.w={bars:toWeekly(s.bars),timeframe:"W",mk:s.mk};s.w.dates=s.w.bars.map(b=>pd(b.d));computeCore(s.w,CFG)}return s.w}
 async function getJSON(url){const r=await fetch(url);if(r.status===401){location.replace("/login.html");throw new Error("Sign in required")}if(!r.ok)throw Object.assign(new Error(`server replied ${r.status}`),{status:r.status});return r.json()}
@@ -166,7 +166,7 @@ const AT={
 /* ---------- small renderers ---------- */
 const hciCls=h=>h<=CFG.lo?"up":h>=CFG.hi?"dn":"";
 const hciWord=h=>h<=CFG.lo?"Too low":h>=CFG.hi?"Too high":h<-1?"Leaning low":h>1?"Leaning high":"Neutral";
-const hm=h=>`<span class="hm"><i><b style="left:${(clamp(h,-5,5)+5)*10}%"></b></i><span class="mono ${hciCls(h)}">${fmtH(h)}</span></span>`;
+const hm=(h,s)=>`<span class="hm" title="${s?esc(candleFreshness(s)):''}"><i><b style="left:${(clamp(h,-5,5)+5)*10}%"></b></i><span class="mono ${hciCls(h)}">${fmtH(h)}${s&&candleDataStatus(s).lagging?' · delayed':''}</span></span>`;
 const zoneP=s=>s.zone.status==="buyer"?`<span class="pill buy"><i></i>Buyer</span>`:s.zone.status==="seller"?`<span class="pill sell"><i></i>Seller</span>`:`<span class="pill"><i></i>Neutral</span>`;
 const divP=s=>s.div?(s.div.type==="bull"?`<span class="pill buy"><i></i>Bullish</span>`:`<span class="pill sell"><i></i>Bearish</span>`):`<span class="mut">—</span>`;
 const goldP=s=>s.golden.inZone?`<span class="pill gz"><i></i>${s.golden.dir==="bull"?"Dip zone":"Rally zone"}</span>`:`<span class="mut">—</span>`;
@@ -225,7 +225,7 @@ function setSidebarCollapsed(collapsed){sidebarCollapsed=collapsed;document.quer
 $("sidebarToggle").onclick=()=>setSidebarCollapsed(!sidebarCollapsed);
 setSidebarCollapsed(sidebarCollapsed);
 function renderDataQuality(){
-  const stale=ASSETS.filter(s=>s.historyStale).length,unavailable=STATUS.unavailable?.length||0;
+  const stale=ASSETS.filter(s=>s.historyStale||candleDataStatus(s).lagging).length,unavailable=STATUS.unavailable?.length||0;
   const lastTrade=Math.max(0,...ASSETS.map(s=>s.quote?.ts||0));
   const age=lastTrade?Date.now()-lastTrade:Infinity;
   const closed=MK==="stocks"&&STATUS.session!=="open";
@@ -351,7 +351,7 @@ const COLS=[
   {k:"chg",l:"1D",n:1,r:s=>`<span class="${pc(s.chg)}">${fmtPct(s.chg)}</span>`,cls:"mono"},
   {k:"chgW",l:"1W",n:1,r:s=>`<span class="${pc(s.chgW)}">${fmtPct(s.chgW)}</span>`,cls:"mono"},
   {k:"cap",l:"Mkt cap",n:1,r:s=>fmtCap(s.capNow),cls:"mono"},
-  {k:"h",l:"Price Meter",r:s=>hm(s.h)},
+  {k:"h",l:"Price Meter",r:s=>hm(s.h,s)},
   {k:"zone",l:"Liquidity zone",r:zoneP},{k:"div",l:"Momentum Signal",r:divP},{k:"gold",l:"Golden zone",r:goldP},{k:"setup",l:"Confluence",r:dots},
 ];
 const CCOLS=[
@@ -363,7 +363,7 @@ const CCOLS=[
   {k:"cap",l:"Mkt cap",n:1,r:s=>fmtCap(s.capNow),cls:"mono"},
   {k:"fund",l:"Funding",n:1,r:s=>fundCell(s),cls:"mono"},
   {k:"oi",l:"OI 24h",n:1,r:s=>s.deriv?.oiChg24h!=null?`<span class="${pc(s.deriv.oiChg24h)}">${fmtPct(s.deriv.oiChg24h)}</span>`:`<span class="mut">—</span>`,cls:"mono"},
-  {k:"h",l:"Price Meter",r:s=>hm(s.h)},
+  {k:"h",l:"Price Meter",r:s=>hm(s.h,s)},
   {k:"zone",l:"Liquidity zone",r:zoneP},{k:"div",l:"Momentum Signal",r:divP},{k:"gold",l:"Golden zone",r:goldP},{k:"setup",l:"Confluence",r:dots},
 ];
 const cols=()=>MK==="crypto"?CCOLS:COLS;
@@ -578,7 +578,7 @@ function drawCompare(){const cv=$("cmpCv");if(!cv)return;const tks=[...S.cmp],N=
   const st=niceStep((hi-lo)/5);for(let v=Math.ceil(lo/st)*st;v<hi;v+=st){g.strokeStyle=v===0?"rgba(255,255,255,.25)":"rgba(255,255,255,.05)";g.beginPath();g.moveTo(pL,Y(v));g.lineTo(W-pR,Y(v));g.stroke();g.fillStyle=HEX.muted;g.fillText(`${v>0?"+":""}${v.toFixed(0)}%`,W-pR+8,Y(v))}
   ser.forEach((a,k)=>{g.strokeStyle=CMPC[k];g.lineWidth=2;g.beginPath();a.forEach((v,i)=>i?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v)));g.stroke();g.fillStyle=CMPC[k];g.beginPath();g.arc(X(N-1),Y(a[N-1]),3.5,0,7);g.fill()});
   $("cmpLeg").innerHTML=tks.map((t,k)=>`<span class="chip" style="--c:${CMPC[k]}" aria-pressed="true"><i></i>${t} <span class="mono ${pc(ser[k][N-1])}">${fmtPct(ser[k][N-1])}</span></span>`).join("");
-  $("cmpBody").innerHTML=tks.map((t,k)=>{const s=BY[t];return`<tr data-act="drawer" data-tk="${t}"><td><span class="tkb" style="color:${CMPC[k]}">${t}</span></td><td class="num mono">${fmtP(s.price)}</td><td class="num mono ${pc(ser[k][N-1])}">${fmtPct(ser[k][N-1])}</td><td>${hm(s.h)}</td><td>${zoneP(s)}</td><td>${divP(s)}</td><td>${goldP(s)}</td><td>${dots(s)}</td></tr>`}).join("")}
+  $("cmpBody").innerHTML=tks.map((t,k)=>{const s=BY[t];return`<tr data-act="drawer" data-tk="${t}"><td><span class="tkb" style="color:${CMPC[k]}">${t}</span></td><td class="num mono">${fmtP(s.price)}</td><td class="num mono ${pc(ser[k][N-1])}">${fmtPct(ser[k][N-1])}</td><td>${hm(s.h,s)}</td><td>${zoneP(s)}</td><td>${divP(s)}</td><td>${goldP(s)}</td><td>${dots(s)}</td></tr>`}).join("")}
 
 /* ---------- watchlists ---------- */
 function toggleWatch(tk){const l=activeList();if(!l){toast("No watchlist","Create a list in Watchlists first.",null,HEX.orange);return}
@@ -593,7 +593,7 @@ function renderWatchBody(){const l=activeList();if(!l){$("wlBody").innerHTML=`<t
     $("wlStats").innerHTML=`<div class="stat"><span>Avg Price Meter</span><b style="color:${hciHue(avg)}">${fmtH(avg)}</b></div><div class="stat"><span>Avg move today</span><b class="${pc(day)}">${fmtPct(day)}</b></div>
       <div class="stat"><span>Best</span><b class="up">${best.tk} ${fmtPct(best.chg)}</b></div><div class="stat"><span>Worst</span><b class="dn">${worst.tk} ${fmtPct(worst.chg)}</b></div>
       <div class="stat"><span>Active signals</span><b>${m.filter(s=>s.zone.status!=="neutral"||s.div||s.golden.inZone).length}/${m.length}</b></div>`}else $("wlStats").innerHTML="";
-  $("wlBody").innerHTML=m.length?m.map(s=>`<tr data-act="drawer" data-tk="${s.tk}"><td><div class="tkc"><span class="tk">${s.tk}</span><span class="nm">${esc(s.name)}</span></div></td><td>${spark(s.spark)}</td><td class="num mono">${fmtP(s.price)}</td><td class="num mono ${pc(s.chg)}">${fmtPct(s.chg)}</td><td>${hm(s.h)}</td><td>${zoneP(s)}</td><td>${divP(s)}</td><td>${goldP(s)}</td><td>${dots(s)}</td><td><button class="btn ghost sm" data-act="watch" data-tk="${s.tk}">Remove</button></td></tr>`).join("")
+  $("wlBody").innerHTML=m.length?m.map(s=>`<tr data-act="drawer" data-tk="${s.tk}"><td><div class="tkc"><span class="tk">${s.tk}</span><span class="nm">${esc(s.name)}</span></div></td><td>${spark(s.spark)}</td><td class="num mono">${fmtP(s.price)}</td><td class="num mono ${pc(s.chg)}">${fmtPct(s.chg)}</td><td>${hm(s.h,s)}</td><td>${zoneP(s)}</td><td>${divP(s)}</td><td>${goldP(s)}</td><td>${dots(s)}</td><td><button class="btn ghost sm" data-act="watch" data-tk="${s.tk}">Remove</button></td></tr>`).join("")
     :`<tr><td colspan="10" class="empty">This list is empty. Add a ticker above or star stocks in the screener.</td></tr>`}
 $("wlNew").addEventListener("submit",e=>{e.preventDefault();const n=$("wlName").value.trim();if(!n)return;const id=Date.now();S.lists.push({id,name:n,mk:S.mk,tks:[]});S.listId=id;$("wlName").value="";saveLists();enterWatch();toast("List created",n,null,HEX.gold)});
 $("wlRename").addEventListener("change",e=>{const l=activeList();if(l&&e.target.value.trim()){l.name=e.target.value.trim();saveLists();enterWatch()}});
@@ -623,7 +623,7 @@ function renderAlertLists(){$("alCount").textContent=`${S.alerts.filter(a=>a.on)
   $("alHist").innerHTML=S.hist.length?S.hist.slice(0,80).map(h=>`<div><span class="mono mut">${new Date(h.t).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})}</span><span><button class="tkb" data-act="drawer" data-tk="${h.tk}" data-mk="${h.mk||"stocks"}" style="color:var(--gold)">${h.tk}</button> ${esc(h.text)}</span></div>`).join("")
     :`<p class="mut">Fired alerts will be logged here with the time they triggered.</p>`}
 $("alList").addEventListener("change",e=>{const id=e.target.dataset.alOn;if(!id)return;const a=S.alerts.find(x=>x.id==id);a.on=e.target.checked;a.armed=true;saveAlerts();renderAlertLists()});
-function checkAlerts(){let ch=false;for(const a of S.alerts){const mk=a.mk||"stocks",s=MARKETS[mk]?.by[a.tk];if(!s||s.historyStale||!s.quote?.ts||Date.now()-s.quote.ts>120000||!a.on||!AT[a.type])continue;const hit=AT[a.type].t(s,a.v);
+function checkAlerts(){let ch=false;for(const a of S.alerts){const mk=a.mk||"stocks",s=MARKETS[mk]?.by[a.tk];if(!s||s.historyStale||candleDataStatus(s).lagging||!s.quote?.ts||Date.now()-s.quote.ts>120000||!a.on||!AT[a.type])continue;const hit=AT[a.type].t(s,a.v);
   if(hit&&a.armed){a.armed=false;a.fired=Date.now();a.seen=S.view==="alerts";ch=true;const txt=`${AT[a.type].l(a.v)} · ${fmtP(s.price)}`;S.hist.unshift({t:Date.now(),tk:a.tk,mk,text:txt});
     toast(`🔔 ${a.tk} alert`,txt+(a.note?` · ${a.note}`:""),{l:"View",act:()=>{if(mk!==MK)switchMarket(mk);openDrawer(a.tk)}},HEX.gold);beep()}
   else if(!hit&&!a.armed){a.armed=true;ch=true}}
@@ -761,7 +761,7 @@ function renderDeriv(){const M=MARKETS.crypto,rows=ASSETS.filter(s=>s.deriv?.fun
   $("dvBody").innerHTML=T.map(s=>{const d=s.deriv,ls=d.ls;return`<tr data-act="drawer" data-tk="${s.tk}"><td>${coinCell(s)}</td><td class="num mono">${fmtP(s.price)}</td><td class="num mono">${fundCell(s)}</td><td class="num mono mut">${(d.funding*3*365*100).toFixed(1)}%</td><td class="num mono">${fmtUsd(d.oiUsd)}</td>
     <td class="num mono ${d.oiChg24h==null?"mut":pc(d.oiChg24h)}">${d.oiChg24h==null?"—":fmtPct(d.oiChg24h)}</td><td>${d.oiSeries?.length>2?spark(d.oiSeries,80,24):"—"} <span class="mono ${pc(d.oiChg7d||0)}" style="font-size:11px">${d.oiChg7d==null?"":fmtPct(d.oiChg7d)}</span></td>
     <td>${ls?`<span class="lsbar"><i style="width:${ls.long*100}%"></i></span> <span class="mono" style="font-size:11.5px">${(ls.long*100).toFixed(0)}% long · ${ls.ratio.toFixed(2)}</span>`:"—"}</td>
-    <td class="num mono"><span class="dn">${fmtUsd(d.liq?.long||0)}</span> / <span class="up">${fmtUsd(d.liq?.short||0)}</span></td><td>${hm(s.h)}</td></tr>`}).join("")||`<tr><td colspan="10" class="empty">Derivatives data is loading.</td></tr>`}
+    <td class="num mono"><span class="dn">${fmtUsd(d.liq?.long||0)}</span> / <span class="up">${fmtUsd(d.liq?.short||0)}</span></td><td>${hm(s.h,s)}</td></tr>`}).join("")||`<tr><td colspan="10" class="empty">Derivatives data is loading.</td></tr>`}
 
 /* ---------- whales view ---------- */
 function renderWhales(){const M=MARKETS.crypto,W=S.wh,now=Date.now();

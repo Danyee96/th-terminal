@@ -1,8 +1,10 @@
+import {createAlpacaProvider} from "./alpaca.js";
 import { createNasdaqProvider } from "./nasdaq.js";
 
 /** Add new providers here, keyed by the DATA_PROVIDER value that selects them. */
 const PROVIDERS = {
   nasdaq: () => createNasdaqProvider(),
+  alpaca: config => createAlpacaProvider(config),
 };
 
 export function createProvider(config, log) {

@@ -128,9 +128,11 @@ export function computeStock(s, cfg = DEFAULT_CFG) {
   computeCore(s, cfg);
   const b = s.bars, n = b.length, last = b[n - 1].c;
   const ch = (k) => (n > k ? (last / b[n - 1 - k].c - 1) * 100 : 0);
-  s.price = last;
+  const currentQuote=Number.isFinite(s.quote?.price)&&s.quote.price>0&&candleDataStatus(s).quoteDate>=b.at(-1).d;
+  s.price = currentQuote?s.quote.price:last;
+  s.indicatorClose=last;
   const crypto=s.mk === "crypto" || !!s.pair;
-  s.chg = !crypto&&s.quote?.session==="open"&&s.quote?.prevClose>0?(last/s.quote.prevClose-1)*100:ch(1); s.chgW = ch(crypto?7:5); s.chgM = ch(crypto?30:21); s.chg3M = ch(crypto?90:63);
+  s.chg = currentQuote&&s.quote?.prevClose>0?(s.price/s.quote.prevClose-1)*100:ch(1); s.chgW = ch(crypto?7:5); s.chgM = ch(crypto?30:21); s.chg3M = ch(crypto?90:63);
   s.h = s.hci[n - 1];
   s.capNow = s.shares ? (s.shares * last) / 1e9 : s.capB || 0; // $ billions
   s.above50 = last > s.sma50[n - 1];
@@ -172,3 +174,6 @@ export const SIGNALS = [
   { id: "cs", label: () => "Bear confluence ≥ 3", test: (s) => s.setup.bear >= 3 },
   { id: "up50", label: () => "Above 50-day", test: (s) => s.above50 },
 ];
+
+/** A fresh HTTP response may still contain an older session candle. */
+export function candleDataStatus(s){const date=s.bars?.at(-1)?.d||null;const ts=s.quote?.ts;let quoteDate=null;if(Number.isFinite(ts))quoteDate=new Intl.DateTimeFormat('en-CA',{timeZone:s.mk==='crypto'||s.pair?'UTC':'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ts));return {date,quoteDate,lagging:!!(date&&quoteDate&&quoteDate>date)};}

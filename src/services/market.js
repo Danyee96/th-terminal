@@ -117,8 +117,11 @@ export class Market extends EventEmitter {
       } catch { /* no cache yet */ }
     }
     try {
+      const requestedAt=Date.now();
       const bars = validBars(await this.provider.history(s.tk, { years: this.config.historyYears }));
       if (bars.length < 60) throw new Error(`only ${bars.length} bars`);
+      // Preserve an official live candle received while the history request ran.
+      const live=s.bars.at(-1);if(live&&s.candleReceivedAt>requestedAt&&live.d>=bars.at(-1).d){if(live.d===bars.at(-1).d)bars[bars.length-1]={...live};else bars.push({...live});}
       // Authoritative provider history replaces previously quote-built candles.
       s.bars = bars; s.source = this.provider.id; s.histAt = Date.now(); s.historyStale=false;
       this.status.unavailable = this.status.unavailable.filter(t => t !== s.tk);
@@ -215,6 +218,8 @@ export class Market extends EventEmitter {
       receivedAt: Date.now(),
       session: this.status.session,
     };
+    // Only a complete provider candle can update indicator history.
+    if(q.candle){const b=validBars([q.candle])[0],last=s.bars.at(-1);if(b&&b.d>=last.d){if(b.d===last.d)Object.assign(last,b);else s.bars.push(b);s.histAt=Date.now();s.candleReceivedAt=Date.now();s.historyStale=false;}}
     // Quotes/trades do not contain a complete daily OHLCV candle. Keep them
     // separate; only provider history may replace chart/indicator candles.
     this.dirty.add(s.tk);

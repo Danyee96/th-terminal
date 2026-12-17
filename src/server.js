@@ -15,7 +15,7 @@ import { CryptoMarket } from "./services/crypto.js";
 import { createAuth } from "./auth.js";
 const auth = createAuth({ root: config.root });
 const saved = auth.settings;
-if (saved.provider) config.provider = saved.provider;
+if (saved.provider && !process.env.DATA_PROVIDER) config.provider = saved.provider;
 if (saved.quotePollMs) config.quotePollMs = saved.quotePollMs;
 if (saved.finnhubKey !== undefined) config.finnhubKey = saved.finnhubKey;
 if (saved.coingeckoKey !== undefined) process.env.COINGECKO_API_KEY = saved.coingeckoKey;
