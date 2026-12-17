@@ -87,7 +87,7 @@ export class Market extends EventEmitter {
 
     this.loadMarketCaps(caps).catch((e) => this.log.warn(`Market caps: ${e.message}`));
     this.pollQuotes();
-    if (this.config.finnhubKey) this.startFinnhub();
+    if (this.config.finnhubKey && this.provider.id==='nasdaq') this.startFinnhub();
     setInterval(() => this.flush(), 1000);
     setInterval(() => this.refreshHistories(), this.config.historyRefreshMin * 60_000);
     setInterval(() => this.tickSession(), 30_000);
@@ -207,8 +207,15 @@ export class Market extends EventEmitter {
     }
   }
 
+  applyProviderCandle(s,q){
+    if(!s.bars.length||!q.candle)return false;const b=validBars([q.candle])[0],last=s.bars.at(-1);
+    if(!b||b.d<last.d||(s.candleAsOf&&q.candleTimestamp&&q.candleTimestamp<s.candleAsOf))return false;
+    if(b.d===last.d)Object.assign(last,b);else s.bars.push(b);s.candleAsOf=q.candleTimestamp||0;s.histAt=Date.now();s.candleReceivedAt=Date.now();s.historyStale=false;this.dirty.add(s.tk);return true;
+  }
+
   /** Update a stock's quote and, during regular hours, today's candle. */
   applyPrice(s, q) {
+    this.applyProviderCandle(s,q);
     if(!Number.isFinite(q.price)||q.price<=0||!s.bars.length || (s.quote?.ts && q.ts && q.ts < s.quote.ts))return;
     s.quote = {
       price: q.price,
@@ -219,7 +226,6 @@ export class Market extends EventEmitter {
       session: this.status.session,
     };
     // Only a complete provider candle can update indicator history.
-    if(q.candle){const b=validBars([q.candle])[0],last=s.bars.at(-1);if(b&&b.d>=last.d){if(b.d===last.d)Object.assign(last,b);else s.bars.push(b);s.histAt=Date.now();s.candleReceivedAt=Date.now();s.historyStale=false;}}
     // Quotes/trades do not contain a complete daily OHLCV candle. Keep them
     // separate; only provider history may replace chart/indicator candles.
     this.dirty.add(s.tk);

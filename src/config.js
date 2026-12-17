@@ -9,7 +9,7 @@ const num = (v, d) => (v === undefined || v === "" || Number.isNaN(+v) ? d : +v)
 export const config = {
   root,
   port: num(process.env.PORT, 3000),
-  provider: (process.env.DATA_PROVIDER || "nasdaq").toLowerCase(),
+  provider: (process.env.DATA_PROVIDER || "yahoo").toLowerCase(),
   alpacaKey:process.env.ALPACA_API_KEY||"",
   alpacaSecret:process.env.ALPACA_API_SECRET||"",
   alpacaFeed:process.env.ALPACA_DATA_FEED||"sip",

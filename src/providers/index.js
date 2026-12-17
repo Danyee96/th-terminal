@@ -1,9 +1,11 @@
+import {createYahooProvider} from "./yahoo.js";
 import {createAlpacaProvider} from "./alpaca.js";
 import { createNasdaqProvider } from "./nasdaq.js";
 
 /** Add new providers here, keyed by the DATA_PROVIDER value that selects them. */
 const PROVIDERS = {
   nasdaq: () => createNasdaqProvider(),
+  yahoo: () => createYahooProvider(),
   alpaca: config => createAlpacaProvider(config),
 };
 
