@@ -236,7 +236,7 @@ function renderDataQuality(){
 }
 let sourceExpanded=false;
 function renderSource(){const m=MARKETS[MK],st=STATUS,p=st.provider||{},c=CONN.state,admin=SESSION.role==="superadmin";renderDataQuality();
-  const label=`<i class="cdot ${c}"></i><span class="feed-name">${m.label} feed</span><span class="feed-state ${c}">${c}</span>`;
+  const label=`<i class="cdot ${c}"></i><span class="feed-name">${m.label} feed</span><span class="feed-state ${c}">${admin?c:c==="polling"||c==="live"?"Connected":c}</span>`;
   let html=admin?`<button class="lbl feed-status-toggle" data-act="feed-details" aria-expanded="${sourceExpanded}" aria-controls="feedDetails">${label}<span class="feed-chevron" aria-hidden="true">${sourceExpanded?"⌃":"⌄"}</span></button>`:`<div class="lbl">${label}</div>`;
   if(admin){let rows;
     if(MK==="crypto")rows=`<dt>Prices</dt><dd>Binance · ${st.streams?.spot?"streaming":"polling"}</dd><dt>Derivatives</dt><dd>${esc(st.derivatives?.source||"loading")}</dd><dt>Whales</dt><dd>${st.streams?.bybit?"live":"connecting"}</dd>`;
@@ -254,7 +254,7 @@ function renderOverview(){const M=MARKETS[MK];
   const avg=ASSETS.reduce((a,s)=>a+s.h,0)/ASSETS.length,hr=new Date().getHours();
   const lean=avg>=1.5?"leaning <em>too high</em>":avg<=-1.5?"leaning <em>too low</em>":avg>0.5?"tilting <em>high</em>":avg<-0.5?"tilting <em>low</em>":"sitting <em>neutral</em>";
   $("ovTitle").innerHTML=`${MK==="crypto"?"Crypto is":"The market is"} ${lean}`;
-  $("ovSub").textContent=`${hr<12?"Good morning":hr<18?"Good afternoon":"Good evening"}. ${ASSETS.length} ${M.noun} read by the toolkit · data from ${esc(STATUS.provider?.label||"server")} · ${new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}`;
+  $("ovSub").textContent=`${hr<12?"Good morning":hr<18?"Good afternoon":"Good evening"}. ${ASSETS.length} ${M.noun} read by the toolkit${SESSION.role==="superadmin"?` · data from ${esc(STATUS.provider?.label||"server")}`:""} · ${new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}`;
   // gauge
   const cx=150,cy=150,r=118,ang=h=>Math.PI*(1-(h+5)/10),pt=(h,rr)=>[cx+rr*Math.cos(ang(h)),cy-rr*Math.sin(ang(h))];
   const[nx,ny]=pt(avg,r-26);const ticks=[-5,-3,0,3,5].map(t=>{const[x1,y1]=pt(t,r+12),[x2,y2]=pt(t,r+20);const[lx,ly]=pt(t,r+34);return`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${HEX.dim}" stroke-width="1.5"/><text x="${lx}" y="${ly+4}" text-anchor="middle" font-family="ui-monospace" font-size="11" fill="${HEX.muted}">${t>0?"+":""}${t}</text>`}).join("");

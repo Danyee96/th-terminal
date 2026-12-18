@@ -1,4 +1,5 @@
 import http from "node:http";
+import {publicFeedData} from "./lib/feed-privacy.js";
 import {createAssetBundle} from "./lib/assets.js";
 import path from "node:path";
 import express from "express";
@@ -33,6 +34,12 @@ const maxAge = process.env.NODE_ENV === "production" ? "5m" : 0;
 app.disable("x-powered-by");
 app.use(compression());
 app.use(express.json({ limit: "16kb" }));
+app.use("/api",(req,res,next)=>{
+  if(/^\/(auth|admin)(\/|$)/.test(req.path))return next();
+  const json=res.json.bind(res);
+  res.json=body=>json(publicFeedData(body,auth.userFor(req)));
+  next();
+});
 app.use("/api", auth.router);
 app.get("/api/health", (_req, res) => res.json({ ok: true, uptime: process.uptime() }));
 app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
@@ -67,15 +74,15 @@ const broadcast = (type, data, mk = "stocks") => {
   for (const ws of wss.clients) {
     const user = auth.userFor(ws.authRequest);
     if (!auth.active(user)) { ws.close(4001, "Access ended"); continue; }
-    if (auth.allowed(user, mk)) send(ws, msg);
+    if (auth.allowed(user, mk)) send(ws, user.role==="superadmin"?msg:JSON.stringify({type,market:mk,data:publicFeedData(data,user)}));
   }
 };
 
 wss.on("connection", (ws) => {
   ws.isAlive = true;
   ws.on("pong", () => (ws.isAlive = true));
-  if (auth.allowed(auth.userFor(ws.authRequest), "stocks")) send(ws, JSON.stringify({ type: "status", market: "stocks", data: market.status }));
-  if (crypto && auth.allowed(auth.userFor(ws.authRequest), "crypto")) send(ws, JSON.stringify({ type: "status", market: "crypto", data: crypto.status }));
+  if (auth.allowed(auth.userFor(ws.authRequest), "stocks")) send(ws, JSON.stringify({ type: "status", market: "stocks", data: publicFeedData(market.status,auth.userFor(ws.authRequest)) }));
+  if (crypto && auth.allowed(auth.userFor(ws.authRequest), "crypto")) send(ws, JSON.stringify({ type: "status", market: "crypto", data: publicFeedData(crypto.status,auth.userFor(ws.authRequest)) }));
 });
 
 // drop dead connections
