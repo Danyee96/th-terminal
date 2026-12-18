@@ -39,6 +39,19 @@ export function apiRouter(market) {
   /** Everything the browser needs to start: stock list + daily bars. */
   api.get("/bootstrap", ready, (_req, res) => res.json(market.bootstrap()));
 
+  api.get('/symbols',ready,async(req,res)=>{
+    const q=String(req.query.q||'').trim();if(!q||q.length>80)return res.status(400).json({error:'Enter a symbol or company name (up to 80 characters).'});
+    try{const local=[...market.stocks.values()].filter(s=>s.tk.toLowerCase().includes(q.toLowerCase())||s.name.toLowerCase().includes(q.toLowerCase())).map(({tk,name,sector,themes})=>({tk,name,sector,themes}));
+      const remote=market.provider.search?await market.provider.search(q):[];
+      res.json({results:[...new Map([...local,...remote].map(s=>[s.tk,s])).values()].slice(0,20)});
+    }catch{res.status(502).json({error:'Stock search is temporarily unavailable. Try the exact ticker.'});}
+  });
+  api.post('/stocks/resolve',ready,async(req,res)=>{
+    const tk=typeof req.body?.ticker==='string'?req.body.ticker.trim().toUpperCase():'';
+    if(!/^[A-Z][A-Z0-9.-]{0,14}$/.test(tk))return res.status(400).json({error:'Enter a valid stock ticker.'});
+    try{const s=await market.addSymbol(tk);res.json({tk:s.tk,name:s.name,sector:s.sector,themes:s.themes,capB:s.capB,shares:s.shares,source:s.source,quote:s.quote,historyStale:!!s.historyStale,historyUpdatedAt:s.histAt,bars:packBars(s.bars)});}catch{res.status(422).json({error:'Could not load this stock. Check the ticker, provider availability, and that it has at least 60 daily candles.'});}
+  });
+
   /** All stocks with their current toolkit readings. */
   api.get("/stocks", ready, (_req, res) => res.json(market.computed().map(summary)));
 

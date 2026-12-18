@@ -1,3 +1,4 @@
+import {searchStocks} from '/js/stock-search.js';
 import { TOOLKIT_DEFAULTS, TOOLKIT_VERSION, normalizeToolkitSettings } from "/shared/toolkit.js";
 import { noGapCandle, noGapCandles } from "/shared/candles.js";
 import { bindChartGestures } from "/js/chart-gestures.js";
@@ -108,7 +109,7 @@ function renderMacroFeed(){if(macroMarket===MK)return;macroMarket=MK;
 
 function setMarket(mk){MK=mk;S.mk=mk;const m=MARKETS[mk];ASSETS=m.items;BY=m.by;SECTORS=m.sectors;THEMES=m.themes;STATUS=m.status;renderMacroFeed()}
 setMarket(MARKETS[store.get("market","stocks")]?store.get("market","stocks"):Object.keys(MARKETS)[0]);
-const toolkit=mountToolkit({root:$("v-toolkit"),drawingScope:SESSION.id,getAssets:()=>ASSETS,getMarket:()=>MK,store,onSettingsChange:cfg=>{CFG.toolkit=cfg;recomputeAll();refresh();},onChart:tk=>openChart(tk)});
+const toolkit=mountToolkit({root:$("v-toolkit"),drawingScope:SESSION.id,getAssets:()=>ASSETS,getMarket:()=>MK,store,onSettingsChange:cfg=>{CFG.toolkit=cfg;recomputeAll();refresh();},onChart:tk=>openChart(tk),searchStocks,loadStock:ensureStock});
 const recomputeAll=()=>Object.values(MARKETS).forEach(m=>m.items.forEach(calc));
 
 /* ---------- signals, presets, alerts ---------- */
@@ -654,7 +655,7 @@ function applyQuotes(mk,list){const M=MARKETS[mk];for(const q of list){const s=M
     if(q.bar){const L=s.bars[s.bars.length-1];if(L.d===q.bar.d)Object.assign(L,q.bar);else if(q.bar.d>L.d)s.bars.push({...q.bar})}
     calc(s);diffEvents(s,prev)}
   M.lastAt=Date.now();checkAlerts();scheduleRefresh(mk)}
-function applyHistory(mk,{tk,bars,historyUpdatedAt,historyStale}){const s=MARKETS[mk].by[tk];if(!s){location.reload();return;}s.bars=unpack(bars);s.historyUpdatedAt=historyUpdatedAt||Date.now();s.historyStale=!!historyStale;calc(s);scheduleRefresh(mk)}
+function applyHistory(mk,{tk,bars,historyUpdatedAt,historyStale}){const s=MARKETS[mk].by[tk];if(!s){if(mk==="stocks")ensureStock(tk).then(()=>scheduleRefresh(mk)).catch(()=>{});return;}s.bars=unpack(bars);s.historyUpdatedAt=historyUpdatedAt||Date.now();s.historyStale=!!historyStale;calc(s);scheduleRefresh(mk)}
 function applyMeta(mk,list){for(const m of list){const s=MARKETS[mk].by[m.tk];if(!s)continue;const{tk,...rest}=m;Object.assign(s,rest);s.capNow=s.shares?s.shares*s.price/1e9:s.capB}scheduleRefresh(mk)}
 let fallbackTimer=null,fallbackBusy=false;
 async function pollLiveSnapshot(force=false){
@@ -666,7 +667,7 @@ async function pollLiveSnapshot(force=false){
     if(!fallbackTimer&&!force)return;
     for(const {mk,data} of updates){const M=MARKETS[mk];M.status=data.status;if(mk===MK)STATUS=data.status;
       const quotes=[];
-      for(const item of data.stocks||data.coins){const s=M.by[item.tk];if(!s){location.reload();return;}const {bars,...meta}=item;Object.assign(s,meta);s.bars=unpack(bars);quotes.push({tk:s.tk,quote:s.quote,bar:s.bars.at(-1)});}
+      for(const item of data.stocks||data.coins){const s=M.by[item.tk];if(!s){if(mk==="stocks"){const added=calc({...item,mk,bars:unpack(item.bars)});M.items.push(added);M.by[added.tk]=added;}continue;}const {bars,...meta}=item;Object.assign(s,meta);s.bars=unpack(bars);quotes.push({tk:s.tk,quote:s.quote,bar:s.bars.at(-1)});}
       applyQuotes(mk,quotes);M.lastAt=data.status.lastQuoteAt||null;
       if(mk==="crypto"){applyDeriv(data.deriv||[]);M.research=data.research;M.liqSince=data.liqSince;applyWhales(data.whales||[]);}
     }
@@ -855,13 +856,24 @@ function toast(title,msg,action,c){const t=document.createElement("div");t.class
   t.innerHTML=`<b>${esc(title)}</b><span>${esc(msg)}</span>${action?`<button>${esc(action.l)}</button>`:""}`;if(action)t.querySelector("button").onclick=()=>{action.act();t.remove()};
   $("toasts").prepend(t);setTimeout(()=>t.remove(),6500);while($("toasts").children.length>4)$("toasts").lastChild.remove()}
 
+async function ensureStock(ticker){
+ const M=MARKETS.stocks;if(M.by[ticker])return M.by[ticker];
+ const response=await fetch('/api/stocks/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker})});const data=await response.json();
+ if(!response.ok)throw Error(data.error||'Could not load stock history.');
+ if(M.by[data.tk])return M.by[data.tk];
+ const stock=calc({...data,mk:'stocks',bars:unpack(data.bars)});M.items.push(stock);M.by[stock.tk]=stock;
+ if(MK==='stocks'){$('tkdl').innerHTML=ASSETS.map(s=>`<option value="${esc(s.tk)}">${esc(s.name)}</option>`).join('');}
+ return stock;
+}
+
 /* ---------- palette ---------- */
-let palItems=[],palI=0;
-function openPalette(){closeAll();$("scrim").hidden=false;$("pal").hidden=false;$("palQ").value="";buildPal();$("palQ").focus()}
+let palItems=[],palI=0,palRemote=[],palQuery="",palTimer=null,palSearchMessage="";
+function openPalette(){closeAll();$("scrim").hidden=false;$("pal").hidden=false;$("palQ").value="";palQuery="";palRemote=[];palSearchMessage="";buildPal();$("palQ").focus()}
 function buildPal(){const q=$("palQ").value.trim().toLowerCase();const items=[];
   const tks=ASSETS.filter(s=>!q||s.tk.toLowerCase().startsWith(q)||s.name.toLowerCase().includes(q)||s.tk.toLowerCase().includes(q))
     .sort((a,b)=>(b.tk.toLowerCase()===q)-(a.tk.toLowerCase()===q)||(b.tk.toLowerCase().startsWith(q))-(a.tk.toLowerCase().startsWith(q))||b.capNow-a.capNow).slice(0,q?8:5);
   tks.forEach(s=>items.push({g:MARKETS[MK].label,ic:s.tk.slice(0,3),l:`<b>${s.tk}</b> <span class="mut">${esc(s.name)}</span>`,r:`<span class="mono ${pc(s.chg)}">${fmtPct(s.chg)}</span> <span class="mono" style="color:${hciHue(s.h)}">${fmtH(s.h)}</span>`,run:sh=>sh?openChart(s.tk):openDrawer(s.tk)}));
+  if(MK==='stocks'&&q){for(const a of palRemote.filter(a=>!BY[a.tk]))items.push({g:'More US stocks & ETFs',ic:esc(a.tk.slice(0,3)),l:`<b>${esc(a.tk)}</b> <span class="mut">${esc(a.name)}</span>`,r:'Open chart',run:async()=>{toast('Loading '+a.tk,'Fetching history and calculating indicators…');try{const stock=await ensureStock(a.tk);if(MK!=='stocks')switchMarket('stocks');openChart(stock.tk);}catch(e){toast('Stock unavailable',e.message);}}});}
   const other=MK==="stocks"?"crypto":"stocks";
   const cmds=[...viewsFor().map(([id,l],i)=>({g:"Go to",ic:String(i+1),l:l,run:()=>go(id)})),
     ...(MARKETS[other]?[{g:"Markets",ic:"⇆",l:`Switch to ${MARKETS[other].label}`,run:()=>switchMarket(other)}]:[]),...(SESSION.markets.length>1&&SESSION.role!=="superadmin"?[{g:"Markets",ic:"◫",l:"Choose market",run:showLanding}]:[]),
@@ -870,10 +882,13 @@ function buildPal(){const q=$("palQ").value.trim().toLowerCase();const items=[];
     {g:"Commands",ic:"⇄",l:"Compare selected stocks",run:openCompare},{g:"Commands",ic:"⎘",l:"Copy screener as CSV",run:copyCsv},
     ...PRESETS.map((p,i)=>({g:"Screener presets",ic:"◎",l:p.l,mk:p.mk,run:()=>applyPreset(i)})).filter(c=>!c.mk||c.mk===MK)].filter(c=>!q||c.l.toLowerCase().includes(q));
   palItems=[...items,...cmds];palI=0;let lastG="";
-  $("palRes").innerHTML=palItems.map((it,i)=>{const h=it.g!==lastG?`<div class="grp">${it.g}</div>`:"";lastG=it.g;return h+`<button class="it" data-pi="${i}" aria-selected="${i===palI}"><span class="ic">${it.ic}</span><span>${it.l}</span><span>${it.r||""}</span></button>`}).join("")||`<div class="empty">Nothing matches “${esc(q)}”.</div>`}
+  $("palRes").innerHTML=palItems.map((it,i)=>{const h=it.g!==lastG?`<div class="grp">${it.g}</div>`:"";lastG=it.g;return h+`<button class="it" data-pi="${i}" aria-selected="${i===palI}"><span class="ic">${it.ic}</span><span>${it.l}</span><span>${it.r||""}</span></button>`}).join("")||`<div class="empty">Nothing matches “${esc(q)}”.</div>`;if(MK==="stocks"&&q&&palSearchMessage)$("palRes").insertAdjacentHTML("beforeend",`<div class="empty" role="status">${esc(palSearchMessage)}</div>`)}
+function searchPalette(){clearTimeout(palTimer);const q=$('palQ').value.trim();palQuery=q;palRemote=[];palSearchMessage='';buildPal();if(MK!=='stocks'||!q)return;
+ palSearchMessage='Searching US stocks & ETFs…';buildPal();palTimer=setTimeout(async()=>{try{const rows=await searchStocks(q);if(palQuery!==q||MK!=='stocks')return;palRemote=rows;palSearchMessage=rows.length?'':'No additional supported stocks found.';}catch(e){if(palQuery!==q)return;palSearchMessage=e.message;}buildPal();},300);
+}
 function palMove(d){palI=clamp(palI+d,0,palItems.length-1);$("palRes").querySelectorAll(".it").forEach((b,i)=>b.setAttribute("aria-selected",i===palI));$("palRes").querySelector(`[data-pi="${palI}"]`)?.scrollIntoView({block:"nearest"})}
 function palRun(i,sh){const it=palItems[i];if(!it)return;closeAll();it.run(sh)}
-$("palQ").addEventListener("input",buildPal);
+$("palQ").addEventListener("input",searchPalette);
 $("palQ").addEventListener("keydown",e=>{if(e.key==="ArrowDown"){e.preventDefault();palMove(1)}else if(e.key==="ArrowUp"){e.preventDefault();palMove(-1)}else if(e.key==="Enter"){e.preventDefault();palRun(palI,e.shiftKey)}});
 $("palRes").addEventListener("click",e=>{const b=e.target.closest("[data-pi]");if(b)palRun(+b.dataset.pi,e.shiftKey)});
 

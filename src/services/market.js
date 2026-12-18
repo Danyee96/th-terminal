@@ -47,6 +47,7 @@ export class Market extends EventEmitter {
     this.log = log;
     this.stocks = new Map();
     this.dirty = new Set();
+    this.loadingSymbols=new Map();
     this.version = 0;
     this.status = {
       provider: { id: provider.id, label: provider.label, mode: provider.mode },
@@ -70,9 +71,11 @@ export class Market extends EventEmitter {
 
   async start() {
     await fs.mkdir(this.config.cacheDir, { recursive: true });
-    for (const u of UNIVERSE) {
+    let added=[];try{added=JSON.parse(await fs.readFile(path.join(this.config.cacheDir,"_symbols.json"),"utf8"));}catch{}
+    for (const u of [...UNIVERSE,...(Array.isArray(added)?added.filter(u=>/^[A-Z][A-Z0-9.-]{0,14}$/.test(u.tk)&&typeof u.name==="string").slice(0,300):[])]) {
       this.stocks.set(u.tk, { ...u, capB: 0, shares: null, bars: [], source: "pending", quote: null });
     }
+    this.status.total=this.stocks.size;
     const caps = await this.readCapsCache();
 
     this.log.info(`Loading history for ${this.stocks.size} stocks from ${this.provider.label}…`);
@@ -185,8 +188,8 @@ export class Market extends EventEmitter {
   /* ------------------------------- quotes ------------------------------ */
 
   async pollQuotes() {
-    const syms = [...this.stocks.keys()];
     while (!this.stopped) {
+      const syms = [...this.stocks.keys()];
       try {
         const quotes = (await this.provider.quotes(syms)).filter(q => Number.isFinite(q.price) && q.price > 0);
         if(!quotes.length)throw new Error("Provider returned no valid quotes.");
@@ -268,6 +271,26 @@ export class Market extends EventEmitter {
   }
 
   /* ------------------------------ queries ------------------------------ */
+
+  async addSymbol(tk){
+    if(!/^[A-Z][A-Z0-9.-]{0,14}$/.test(tk))throw Error('Enter a valid stock ticker.');
+    if(this.stocks.get(tk)?.bars.length)return this.stocks.get(tk);
+    if(!this.provider.lookup)throw Error('Symbol lookup is unavailable for this provider.');
+    if(this.loadingSymbols.has(tk))return this.loadingSymbols.get(tk);
+    if(this.stocks.size+this.loadingSymbols.size>=UNIVERSE.length+300)throw Error('The additional stock limit has been reached.');
+    const job=(async()=>{
+      const meta=await this.provider.lookup(tk);
+      if(this.stocks.get(meta.tk)?.bars.length)return this.stocks.get(meta.tk);
+      const s={...meta,capB:0,shares:null,bars:[],source:'pending',quote:null};
+      if(!await this.loadHistory(s,{useCache:true})||!s.bars.length){this.status.unavailable=this.status.unavailable.filter(t=>t!==s.tk);delete this.status.historyErrors[s.tk];throw Error('History unavailable or too short to calculate reliable indicators.');}
+      this.stocks.set(s.tk,s);this.version++;this.status.total=this.stocks.size;this.status.loaded=this.stocks.size;
+      const defaults=new Set(UNIVERSE.map(u=>u.tk));
+      const metadata=JSON.stringify([...this.stocks.values()].filter(u=>!defaults.has(u.tk)).map(({tk,name,sector,themes})=>({tk,name,sector,themes})));
+      this.symbolWrite=(this.symbolWrite||Promise.resolve()).catch(()=>{}).then(async()=>{const file=path.join(this.config.cacheDir,'_symbols.json');await fs.writeFile(file+'.tmp',metadata);await fs.rename(file+'.tmp',file);});await this.symbolWrite;
+      return s;
+    })();this.loadingSymbols.set(tk,job);
+    try{return await job;}finally{this.loadingSymbols.delete(tk);}
+  }
 
   bootstrap() {
     return {
